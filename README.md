@@ -1,3 +1,4 @@
+
 # Power Platform Sales CRM
 
 A professional Sales CRM application developed using Microsoft Power Platform and Microsoft Dataverse as part of the VNEXT internship learning journey.

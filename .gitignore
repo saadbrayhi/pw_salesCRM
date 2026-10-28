@@ -1,0 +1,27 @@
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+
+# Node.js and TypeScript
+node_modules/
+dist/
+coverage/
+
+# .NET
+**/bin/
+**/obj/
+.vs/
+
+# Editor and OS
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.log
+*.tmp
