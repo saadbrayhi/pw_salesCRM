@@ -1,57 +1,76 @@
+# VNEXT Sales CRM
 
-# Power Platform Sales CRM
+VNEXT Sales CRM is a Microsoft Power Platform project intended to support a
+structured sales process in Dataverse, from lead qualification through
+opportunity management, product lines, and approval workflows.
 
-A professional Sales CRM application developed using Microsoft Power Platform and Microsoft Dataverse as part of the VNEXT internship learning journey.
+## Technology and architecture
 
-## Project Status
+- **Platform:** Microsoft Dataverse and model-driven Power Apps.
+- **Client source:** JavaScript using the Power Apps Client API.
+- **Solution management:** Power Platform solutions, maintained in the
+  development environment and exported for source control and deployment.
+- **Planned server extensions:** C# Dataverse plug-ins and Custom APIs. These
+  are not implemented in this repository yet.
 
-**Stage 0 — Engineering Foundation**
+The client command handlers live in
+[`src/client/webresources/vn_commands.js`](src/client/webresources/vn_commands.js).
+Power Apps command-bar actions can bind to the `VN.Commands` functions. At
+present, each handler displays an “unavailable” message; none invokes a
+Dataverse operation. Server-side validation and business operations will be
+added with the corresponding plug-ins or Custom APIs rather than trusted to
+client code.
 
-The project is currently in preparation. Detailed functional requirements and the implementation scope will be defined after reviewing the official project specifications.
+Forms, views, dashboards, charts, security roles, and other environment
+configuration are maintained in Power Platform and should be represented by
+reviewed solution exports. No solution export is currently committed here.
 
-## Objectives
+## Repository structure
 
-- Build a maintainable, secure Sales CRM.
-- Apply Power Platform development and ALM best practices.
-- Demonstrate database modeling, business process automation, and software engineering principles.
-- Maintain professional technical documentation and testing practices.
+```text
+src/client/webresources/  Active JavaScript command handlers
+docs/requirements/        Preserved requirements register
+solutions/                Solution export and source-management guidance
+```
 
-## Proposed Technology Stack
+The requirements register is retained at
+[`docs/requirements/official-requirements-register.json`](docs/requirements/official-requirements-register.json).
+Its source PDF is available outside this repository and was not moved or
+modified during cleanup.
 
-- Microsoft Dataverse
-- Power Apps (Model-Driven Apps)
-- Power Automate
-- Power Platform Solutions and CLI
-- Git and GitHub
-- C#/.NET and PCF/TypeScript where justified by project requirements
+## Implementation status
 
-## Repository Structure
+The repository currently contains the client-side command-handler scaffold
+only. Lead qualification, opportunity transitions, product-line operations,
+approvals, C# plug-ins, Custom APIs, and automated CRM behavior tests are not
+implemented here. This is a foundation for M3 work, not a claim that those
+workflows are functional.
 
-- `docs/requirements/` — Business and technical requirements
-- `docs/architecture/` — Architecture design and decisions
-- `docs/dataverse/` — Data model and metadata documentation
-- `docs/security/` — Access control and security design
-- `docs/testing/` — Test plans and test cases
-- `docs/deployment/` — Deployment and ALM documentation
-- `solutions/` — Power Platform solution source
-- `src/plugins/` — C# plug-in development
-- `src/pcf/` — PCF components
-- `scripts/` — Development and deployment scripts
-- `tests/` — Automated tests
+## Configuration, validation, and deployment
 
-## Development Approach
+The JavaScript file has no package dependencies or build step. Check its syntax
+with Node.js:
 
-1. Review business requirements.
-2. Design the application architecture and data model.
-3. Develop using unmanaged solutions.
-4. Track changes through Git.
-5. Validate functionality with test scenarios.
-6. Deploy managed solutions to appropriate target environments.
+```bash
+node --check src/client/webresources/vn_commands.js
+```
 
-## Current Scope
+To configure the current client source, add it as a JavaScript web resource to
+the development solution and bind the appropriate command-bar actions to the
+`VN.Commands` function names. Validate changes in a non-production environment.
+Solution export, unpacking, and release guidance is in
+[`solutions/README.md`](solutions/README.md).
 
-The final CRM scope and business features are pending official VNEXT requirements.
+The current source requires no local Dataverse connection or credentials.
+`.env.example` is a placeholder for future local tooling; it is not read by the
+command handlers. Never commit credentials, tokens, customer data, or
+environment-specific secrets.
 
-## Security
+## Security architecture
 
-No passwords, client secrets, connection strings, or production customer data should be committed to this repository.
+Dataverse security roles, privileges, ownership, and environment policies
+remain authoritative and are configured in Power Platform. Client-side
+JavaScript is not a security boundary: users can bypass or alter browser code.
+Future Custom APIs and plug-ins must validate caller permissions, record state,
+and business rules on the server before making changes. No such server-side
+authorization implementation is included yet.
