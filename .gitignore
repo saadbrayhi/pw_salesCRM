@@ -15,6 +15,8 @@ coverage/
 **/bin/
 **/obj/
 .vs/
+*.suo
+*.user
 
 # Editor and OS
 .vscode/*
@@ -25,3 +27,13 @@ Thumbs.db
 # Temporary files
 *.log
 *.tmp
+
+# .NET build artifacts
+[Bb]in/
+[Oo]bj/
+
+# NuGet dependencies
+**/packages/
+
+# Signing keys
+*.snk
