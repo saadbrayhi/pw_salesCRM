@@ -37,3 +37,6 @@ Thumbs.db
 
 # Signing keys
 *.snk
+
+# Personal learning notes
+ReadMeForMe.md
