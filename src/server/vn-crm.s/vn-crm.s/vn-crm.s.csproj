@@ -92,6 +92,8 @@
     <Compile Include="Common\CrmExeption.cs" />
     <Compile Include="Common\CrmConstant.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Infrastructure\PluginContext.cs" />
+    <Compile Include="Domain\ProductRules.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
