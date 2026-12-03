@@ -22,15 +22,6 @@ namespace vn_crm.s.Domain
         {
             RequireText(
                 topic, "Topic", "CRM001", correlationId);
-
-            if (topic.Length > 200)
-            {
-                throw CrmExeption.Create(
-                    "CRM001",
-                    "Topic must not exceed 200 characters.",
-                    correlationId);
-            }
-
             RequireText(
                 lastName, "Last Name", "CRM001", correlationId);
 
@@ -60,17 +51,9 @@ namespace vn_crm.s.Domain
                     "Next follow-up date is required.",
                     correlationId);
             }
-
-            if (budget.HasValue && budget.Value < 0m)
-            {
-                throw CrmExeption.Create(
-                    "CRM001",
-                    "Budget cannot be negative.",
-                    correlationId);
-            }
         }
 
-        // BR01 / DM04 - Contact information
+        // Contact information
         public static void ValidateContactability(
             string email,
             string phone,
@@ -127,7 +110,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR02 / BR07 - Eligible Open Lead
+        //  - Eligible Open Lead
         public static void ValidateOpenState(
             int stateCode,
             int statusReason,
@@ -144,7 +127,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR02 - Mark Contacted
+        // Mark Contacted
         public static void ValidateContacted(
             string nextStep,
             DateTime? nextFollowUpDate,
@@ -162,7 +145,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR03 - Additional qualification requirements
+        // Additional qualification requirements
         public static void ValidateQualification(
             int stateCode,
             int statusReason,
@@ -192,7 +175,7 @@ namespace vn_crm.s.Domain
                 nextStep, "Next Step", "CRM002", correlationId);
         }
 
-        // BR07 - Disqualification
+        // Disqualification
         public static void ValidateDisqualification(
             int stateCode,
             int statusReason,
