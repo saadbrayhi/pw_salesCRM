@@ -9,8 +9,7 @@ namespace vn_crm.s.Domain
         //  Determine whether approval is required
         public static bool RequiresApproval(decimal total,decimal maxDiscount,decimal approvalAmount,decimal approvalDiscount)
         {
-            return total >= approvalAmount ||
-                   maxDiscount > approvalDiscount;
+            return total >= approvalAmount || maxDiscount > approvalDiscount;
         }
 
         //  Determine whether the Request

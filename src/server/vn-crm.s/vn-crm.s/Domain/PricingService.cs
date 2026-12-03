@@ -53,7 +53,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // DM07 - Quantity validation
+        //  Quantity validation
         public static void ValidateQuantity(decimal quantity, Guid correlationId)
         {
             if (quantity <= 0m ||
@@ -67,7 +67,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // DM07 - Discount validation
+        //  Discount validation
         public static void ValidateDiscount(decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             if (configuredMaxDiscount < 0m ||
@@ -92,7 +92,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR17 - Financial rounding
+        //  - Financial rounding
         private static decimal RoundMoney(decimal amount)
         {
             return decimal.Round(
@@ -101,7 +101,7 @@ namespace vn_crm.s.Domain
                 MidpointRounding.AwayFromZero);
         }
 
-        // BR15 / BR17 - Calculate a new Line
+        //  Calculate a new Line
         public static LineAmounts CalculateLine(decimal quantity, decimal snapshotUnitPrice, decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             ValidateQuantity(quantity, correlationId);
@@ -156,7 +156,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR17 - Aggregate saved Opportunity Lines
+        //  Aggregate saved Opportunity Lines
         public static OpportunityAmounts CalculateTotals(IEnumerable<SavedLine> lines, Guid correlationId)
         {
             if (lines == null)

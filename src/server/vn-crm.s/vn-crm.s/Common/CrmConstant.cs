@@ -127,7 +127,6 @@ namespace vn_crm.s.Common
             public const int NoBudget = 100000003;
             public const int NoDecision = 100000004;
             public const int Other = 100000005;
-        }
-
+        }        
     }
 }
