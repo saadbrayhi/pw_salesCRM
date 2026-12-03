@@ -97,6 +97,7 @@
     <Compile Include="Domain\CustomerRules.cs" />
     <Compile Include="Domain\LeadRules.cs" />
     <Compile Include="Domain\OpportunityRules.cs" />
+    <Compile Include="Domain\PricingService.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
