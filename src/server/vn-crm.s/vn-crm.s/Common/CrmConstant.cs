@@ -97,5 +97,27 @@ namespace vn_crm.s.Common
             public const int Email = 100000000;
             public const int Phone = 100000001;
         }
+        public static class LeadSource
+        {
+            public const int Website = 100000000;
+            public const int Referral = 100000001;
+            public const int ColdCall = 100000002;
+            public const int Event = 100000003;
+        }
+
+        public static class LeadRating
+        {
+            public const int Hot = 100000000;
+            public const int Warm = 100000001;
+            public const int Cold = 100000002;
+        }
+
+        public static class LeadDisqualificationReason
+        {
+            public const int NoFit = 100000000;
+            public const int NoBudget = 100000001;
+            public const int NoResponse = 100000002;
+            public const int Duplicate = 100000003;
+        }
     }
 }
