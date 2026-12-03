@@ -11,20 +11,17 @@ namespace vn_crm.s.Domain
         {
             return sku?.Trim().ToUpperInvariant();
         }
-
         public static void ValidateName(
             string name, Guid correlationId)
         {
-            if (string.IsNullOrWhiteSpace(name) ||
-                name.Length > 200)
+            if (string.IsNullOrWhiteSpace(name))
             {
                 throw CrmExeption.Create(
                     "CRM008",
-                    "Product name is required and must not exceed 200 characters.",
+                    "Product name is required.",
                     correlationId);
             }
         }
-
         public static void ValidateSku(
             string sku, Guid correlationId)
         {
@@ -37,7 +34,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateDescription(
             string description, Guid correlationId)
         {
@@ -49,13 +45,11 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateUnitPrice(
             decimal? price, Guid correlationId)
         {
             if (!price.HasValue ||
                 price.Value <= 0m ||
-                price.Value > 1000000m ||
                 decimal.Round(price.Value, 4) != price.Value)
             {
                 throw CrmExeption.Create(
@@ -64,7 +58,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateActive(
             int stateCode, Guid correlationId)
         {
