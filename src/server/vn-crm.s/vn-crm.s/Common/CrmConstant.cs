@@ -119,5 +119,15 @@ namespace vn_crm.s.Common
             public const int NoResponse = 100000002;
             public const int Duplicate = 100000003;
         }
+        public static class LossReason
+        {
+            public const int Price = 100000000;
+            public const int Timing = 100000001;
+            public const int Competitor = 100000002;
+            public const int NoBudget = 100000003;
+            public const int NoDecision = 100000004;
+            public const int Other = 100000005;
+        }
+
     }
 }

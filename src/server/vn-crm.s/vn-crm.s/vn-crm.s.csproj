@@ -94,6 +94,9 @@
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="Infrastructure\PluginContext.cs" />
     <Compile Include="Domain\ProductRules.cs" />
+    <Compile Include="Domain\CustomerRules.cs" />
+    <Compile Include="Domain\LeadRules.cs" />
+    <Compile Include="Domain\OpportunityRules.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
