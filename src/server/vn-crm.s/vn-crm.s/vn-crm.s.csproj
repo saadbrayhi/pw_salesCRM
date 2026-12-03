@@ -98,6 +98,8 @@
     <Compile Include="Domain\LeadRules.cs" />
     <Compile Include="Domain\OpportunityRules.cs" />
     <Compile Include="Domain\PricingService.cs" />
+    <Compile Include="Domain\ApprovalRules.cs" />
+    <Compile Include="Domain\RiskRules.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
