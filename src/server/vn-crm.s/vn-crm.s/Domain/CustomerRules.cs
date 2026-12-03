@@ -1,3 +1,4 @@
+
 using System;
 using vn_crm.s.Common;
 
@@ -11,22 +12,20 @@ namespace vn_crm.s.Domain
             if (string.IsNullOrWhiteSpace(name))
             {
                 throw CrmExeption.Create(
-                    "ACCOUNT_INVALID_NAME",
+                    "CRM003",
                     "Account name is required.",
                     correlationId);
             }
         }
 
         public static void ValidateAccountType(
-            int accountType, Guid correlationId)
+            int? accountType, Guid correlationId)
         {
-            if (accountType != 100000000 &&
-                accountType != 100000001 &&
-                accountType != 100000002)
+            if (!accountType.HasValue)
             {
                 throw CrmExeption.Create(
-                    "ACCOUNT_INVALID_TYPE",
-                    "Invalid account classification.",
+                    "CRM003",
+                    "Account Type is required.",
                     correlationId);
             }
         }
@@ -37,7 +36,7 @@ namespace vn_crm.s.Domain
             if (string.IsNullOrWhiteSpace(lastName))
             {
                 throw CrmExeption.Create(
-                    "CONTACT_INVALID_NAME",
+                    "CRM003",
                     "Contact last name is required.",
                     correlationId);
             }
@@ -52,35 +51,35 @@ namespace vn_crm.s.Domain
                 string.IsNullOrWhiteSpace(phone))
             {
                 throw CrmExeption.Create(
-                    "CONTACT_MISSING_CONTACTABILITY",
+                    "CRM003",
                     "Contact must have an email or phone number.",
                     correlationId);
             }
         }
 
         public static void ValidatePreferredMethod(
-            int preferredMethod,
+            int? preferredMethod,
             string email,
             string phone,
             Guid correlationId)
         {
             switch (preferredMethod)
             {
-                case 100000000: // Email
+                case CrmConstants.PreferredMethod.Email:
                     if (string.IsNullOrWhiteSpace(email))
                     {
                         throw CrmExeption.Create(
-                            "CONTACT_EMAIL_REQUIRED",
+                            "CRM003",
                             "Email is required when Email is the preferred method.",
                             correlationId);
                     }
                     break;
 
-                case 100000001: // Phone
+                case CrmConstants.PreferredMethod.Phone:
                     if (string.IsNullOrWhiteSpace(phone))
                     {
                         throw CrmExeption.Create(
-                            "CONTACT_PHONE_REQUIRED",
+                            "CRM003",
                             "Phone is required when Phone is the preferred method.",
                             correlationId);
                     }
@@ -88,8 +87,8 @@ namespace vn_crm.s.Domain
 
                 default:
                     throw CrmExeption.Create(
-                        "CONTACT_INVALID_METHOD",
-                        "Invalid preferred contact method.",
+                        "CRM003",
+                        "A valid preferred contact method is required.",
                         correlationId);
             }
         }
