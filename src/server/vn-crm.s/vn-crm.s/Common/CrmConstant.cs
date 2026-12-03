@@ -85,5 +85,17 @@ namespace vn_crm.s.Common
             public const string StaleDays = "vn_StaleDays";
             public const string EscalationDays = "vn_EscalationDays";
         }
+
+        public static class AccountType
+        {
+            public const int Prospect = 100000000;
+            public const int Customer = 100000001;
+            public const int Partner = 100000002;
+        }
+        public static class PreferredMethod
+        {
+            public const int Email = 100000000;
+            public const int Phone = 100000001;
+        }
     }
 }
