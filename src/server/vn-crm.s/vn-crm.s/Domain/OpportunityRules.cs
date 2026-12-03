@@ -6,7 +6,7 @@ namespace vn_crm.s.Domain
 {
     internal static class OpportunityRules
     {
-        // BR11 - Opportunity must be Open
+        // Opportunity must be Open
         public static void ValidateOpenState(
             int stateCode,
             int statusReason,
@@ -22,7 +22,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR11 - Adjacent forward transitions
+        //  Adjacent forward transitions
         public static int GetNextStage(
             int currentStage,
             Guid correlationId)
@@ -60,7 +60,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR13 - Server-derived probability
+        //  Server-derived probability
         public static int GetProbability(
             int stage,
             Guid correlationId)
@@ -87,7 +87,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR12 - Cumulative stage readiness
+        //  Cumulative stage readiness
         public static void ValidateStageReadiness(
             int targetStage,
             string need,
@@ -158,7 +158,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR22 / BR23 - Actual Close Date
+        //  Actual Close Date
         public static void ValidateActualCloseDate(
             DateTime? actualCloseDate,
             DateTime createdOnUtc,
@@ -176,7 +176,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR22 - Won eligibility
+        //  Won eligibility
         public static void ValidateWon(
             int stateCode,
             int statusReason,
@@ -228,7 +228,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR23 - Lost eligibility
+        //  Lost eligibility
         public static void ValidateLost(
             int stateCode,
             int statusReason,

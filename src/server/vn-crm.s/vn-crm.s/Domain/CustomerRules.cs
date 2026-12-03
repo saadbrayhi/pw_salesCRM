@@ -17,7 +17,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateAccountType(
             int? accountType, Guid correlationId)
         {
@@ -29,7 +28,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateContactName(
             string lastName, Guid correlationId)
         {
@@ -41,7 +39,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidateContactability(
             string email,
             string phone,
@@ -56,7 +53,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
         public static void ValidatePreferredMethod(
             int? preferredMethod,
             string email,
