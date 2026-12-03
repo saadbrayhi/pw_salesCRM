@@ -7,10 +7,7 @@ namespace vn_crm.s.Domain
     internal static class OpportunityRules
     {
         // Opportunity must be Open
-        public static void ValidateOpenState(
-            int stateCode,
-            int statusReason,
-            Guid correlationId)
+        public static void ValidateOpenState(int stateCode, int statusReason, Guid correlationId)
         {
             if (stateCode != CrmConstants.RecordState.Active ||
                 statusReason != CrmConstants.OpportunityStatus.Open)
@@ -23,9 +20,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Adjacent forward transitions
-        public static int GetNextStage(
-            int currentStage,
-            Guid correlationId)
+        public static int GetNextStage(int currentStage, Guid correlationId)
         {
             switch (currentStage)
             {
@@ -46,10 +41,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        public static void ValidateTransition(
-            int currentStage,
-            int targetStage,
-            Guid correlationId)
+        public static void ValidateTransition(int currentStage, int targetStage, Guid correlationId)
         {
             if (GetNextStage(currentStage, correlationId) != targetStage)
             {
@@ -61,9 +53,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Server-derived probability
-        public static int GetProbability(
-            int stage,
-            Guid correlationId)
+        public static int GetProbability(int stage, Guid correlationId)
         {
             switch (stage)
             {
@@ -88,17 +78,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Cumulative stage readiness
-        public static void ValidateStageReadiness(
-            int targetStage,
-            string need,
-            string decisionMaker,
-            string nextStep,
-            bool hasActiveMatchingCustomer,
-            bool hasPositiveLine,
-            decimal total,
-            string proposalSummary,
-            DateTime? expectedCloseDate,
-            Guid correlationId)
+        public static void ValidateStageReadiness(int targetStage, string need, string decisionMaker, string nextStep, bool hasActiveMatchingCustomer, bool hasPositiveLine, decimal total, string proposalSummary, DateTime? expectedCloseDate, Guid correlationId)
         {
             if (targetStage != CrmConstants.OpportunityStage.Develop &&
                 targetStage != CrmConstants.OpportunityStage.Propose &&
@@ -159,11 +139,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Actual Close Date
-        public static void ValidateActualCloseDate(
-            DateTime? actualCloseDate,
-            DateTime createdOnUtc,
-            DateTime utcNow,
-            Guid correlationId)
+        public static void ValidateActualCloseDate(DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, Guid correlationId)
         {
             if (!actualCloseDate.HasValue ||
                 actualCloseDate.Value.Date < createdOnUtc.Date ||
@@ -177,19 +153,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Won eligibility
-        public static void ValidateWon(
-            int stateCode,
-            int statusReason,
-            int currentStage,
-            bool hasPositiveLine,
-            decimal total,
-            string closeComments,
-            DateTime? actualCloseDate,
-            DateTime createdOnUtc,
-            DateTime utcNow,
-            bool approvalRequired,
-            bool hasValidCurrentApproval,
-            Guid correlationId)
+        public static void ValidateWon(int stateCode, int statusReason, int currentStage, bool hasPositiveLine, decimal total, string closeComments, DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, bool approvalRequired, bool hasValidCurrentApproval, Guid correlationId)
         {
             ValidateOpenState(
                 stateCode, statusReason, correlationId);
@@ -229,15 +193,7 @@ namespace vn_crm.s.Domain
         }
 
         //  Lost eligibility
-        public static void ValidateLost(
-            int stateCode,
-            int statusReason,
-            int? lossReason,
-            string closeComments,
-            DateTime? actualCloseDate,
-            DateTime createdOnUtc,
-            DateTime utcNow,
-            Guid correlationId)
+        public static void ValidateLost(int stateCode, int statusReason, int? lossReason, string closeComments, DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, Guid correlationId)
         {
             ValidateOpenState(
                 stateCode, statusReason, correlationId);
@@ -269,10 +225,7 @@ namespace vn_crm.s.Domain
                 correlationId);
         }
 
-        private static void RequireText(
-            string value,
-            string fieldName,
-            Guid correlationId)
+        private static void RequireText(string value, string fieldName, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(value))
             {
@@ -283,9 +236,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        private static void ValidateCloseComments(
-            string comments,
-            Guid correlationId)
+        private static void ValidateCloseComments(string comments, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(comments))
             {

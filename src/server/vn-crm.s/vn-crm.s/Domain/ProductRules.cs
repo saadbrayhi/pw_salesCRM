@@ -11,8 +11,7 @@ namespace vn_crm.s.Domain
         {
             return sku?.Trim().ToUpperInvariant();
         }
-        public static void ValidateName(
-            string name, Guid correlationId)
+        public static void ValidateName(string name, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
@@ -22,8 +21,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateSku(
-            string sku, Guid correlationId)
+        public static void ValidateSku(string sku, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(sku) ||
                 !Regex.IsMatch(sku, @"\A[A-Z0-9-]+\z"))
@@ -34,8 +32,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateDescription(
-            string description, Guid correlationId)
+        public static void ValidateDescription(string description, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(description))
             {
@@ -45,8 +42,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateUnitPrice(
-            decimal? price, Guid correlationId)
+        public static void ValidateUnitPrice(decimal? price, Guid correlationId)
         {
             if (!price.HasValue ||
                 price.Value <= 0m ||
@@ -58,8 +54,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateActive(
-            int stateCode, Guid correlationId)
+        public static void ValidateActive(int stateCode, Guid correlationId)
         {
             if (stateCode != CrmConstants.RecordState.Active)
             {

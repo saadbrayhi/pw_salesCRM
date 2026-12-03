@@ -6,8 +6,7 @@ namespace vn_crm.s.Domain
 {
     internal static class CustomerRules
     {
-        public static void ValidateAccountName(
-            string name, Guid correlationId)
+        public static void ValidateAccountName(string name, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(name))
             {
@@ -17,8 +16,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateAccountType(
-            int? accountType, Guid correlationId)
+        public static void ValidateAccountType(int? accountType, Guid correlationId)
         {
             if (!accountType.HasValue)
             {
@@ -28,8 +26,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateContactName(
-            string lastName, Guid correlationId)
+        public static void ValidateContactName(string lastName, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(lastName))
             {
@@ -39,10 +36,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidateContactability(
-            string email,
-            string phone,
-            Guid correlationId)
+        public static void ValidateContactability(string email, string phone, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(email) &&
                 string.IsNullOrWhiteSpace(phone))
@@ -53,11 +47,7 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-        public static void ValidatePreferredMethod(
-            int? preferredMethod,
-            string email,
-            string phone,
-            Guid correlationId)
+        public static void ValidatePreferredMethod(int? preferredMethod, string email, string phone, Guid correlationId)
         {
             switch (preferredMethod)
             {
