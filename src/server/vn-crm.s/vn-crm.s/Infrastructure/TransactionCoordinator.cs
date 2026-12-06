@@ -10,9 +10,9 @@ namespace vn_crm.s.Infrastructure
     internal static class TransactionCoordinator
     {
         private const string CommandSequence ="vn_commandsequence";
-        private const int ConcurrencyVersionMismatch =-2147088254;
-        public static void EnsureTransaction(
-            IPluginExecutionContext context)
+        private const int ConcurrencyVersionMismatch =-2147088254;// Microsoft's documented error code for a RowVersion mismatch
+        public static void EnsureTransaction(IPluginExecutionContext context)
+        // 0 = Synchronous 1 = Asynchronous
         {
             if (context.Mode != 0 ||
                 !context.IsInTransaction)
@@ -35,9 +35,7 @@ namespace vn_crm.s.Infrastructure
                     "RowVersion is required. Refresh the record.",
                     correlationId);
             }
-
             string value = rowVersion.Trim();
-
             if (value.StartsWith(
                     "W/\"", StringComparison.Ordinal) &&
                 value.EndsWith(
@@ -56,18 +54,10 @@ namespace vn_crm.s.Infrastructure
             }
             return value;
         }
-        public static void ValidateRowVersion(
-            Entity record,
-            string expectedRowVersion,
-            Guid correlationId)
+        public static void ValidateRowVersion(Entity record,string expectedRowVersion,Guid correlationId)
         {
-            string expected = NormalizeRowVersion(
-                expectedRowVersion, correlationId);
-
-            if (!string.Equals(
-                record.RowVersion,
-                expected,
-                StringComparison.Ordinal))
+            string expected = NormalizeRowVersion(expectedRowVersion, correlationId);
+            if (!string.Equals(record.RowVersion,expected,StringComparison.Ordinal))
             {
                 throw CrmExeption.Create(
                     "CRM021",
@@ -75,41 +65,29 @@ namespace vn_crm.s.Infrastructure
                     correlationId);
             }
         }
-        public static int CompareAndBump(
-            PluginContext plugin,
-            Guid opportunityId,
-            string expectedRowVersion)
+        public static int CompareAndBump(PluginContext plugin,Guid opportunityId,
+        string expectedRowVersion)
         {
-            EnsureTransaction(plugin.Context);
-
+            EnsureTransaction(plugin.Context);// we verify if he sync and in dv transaction
             Guid correlationId = plugin.Context.CorrelationId;
-
             string expected = NormalizeRowVersion(expectedRowVersion, correlationId);
+
             Entity opportunity = plugin.Service.Retrieve(
                 CrmConstants.Tables.Opportunity,
                 opportunityId,
                 new ColumnSet(CommandSequence));
 
-            ValidateRowVersion(
-                opportunity,
-                expected,
-                correlationId);
+            ValidateRowVersion(opportunity,expected,correlationId);
 
-            if (!opportunity.Contains(CommandSequence) ||
-                !(opportunity[CommandSequence] is int))
+            if (!opportunity.Contains(CommandSequence) || !(opportunity[CommandSequence] is int))
             {
                 throw CrmExeption.Create(
                     "CRM006",
                     "Opportunity command sequence is unavailable.",
                     correlationId);
             }
-
-            int currentSequence =
-                opportunity.GetAttributeValue<int>(
-                    CommandSequence);
-
-            if (currentSequence < 0 ||
-                currentSequence == int.MaxValue)
+            int currentSequence =opportunity.GetAttributeValue<int>(CommandSequence);
+            if (currentSequence < 0 || currentSequence == int.MaxValue)
             {
                 throw CrmExeption.Create(
                     "CRM006",
@@ -132,21 +110,20 @@ namespace vn_crm.s.Infrastructure
                 ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
             };
 
+            // send the update request to Dataverse
             try
             {
                 plugin.Service.Execute(request);
             }
-            catch (FaultException<OrganizationServiceFault> ex)
+            catch (FaultException<OrganizationServiceFault> ex) 
             {
-                if (ex.Detail.ErrorCode ==
-                    ConcurrencyVersionMismatch)
+                if (ex.Detail.ErrorCode == ConcurrencyVersionMismatch)
                 {
                     throw CrmExeption.Create(
                         "CRM021",
                         "The record has changed. Refresh before retrying.",
                         correlationId);
                 }
-
                 throw;
             }
 
