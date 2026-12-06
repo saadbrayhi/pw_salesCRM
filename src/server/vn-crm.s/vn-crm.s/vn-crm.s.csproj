@@ -103,6 +103,7 @@
     <Compile Include="Infrastructure\TransactionCoordinator.cs" />
     <Compile Include="Security\ProtectedOperationScope.cs" />
     <Compile Include="Security\CallerAuthorization.cs" />
+    <Compile Include="Infrastructure\CrmConfiguration.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
