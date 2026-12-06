@@ -8,7 +8,7 @@ namespace vn_crm.s.Security
 {
     internal static class ProtectedOperationScope
     {
-        private const string ParentSequenceScopeKey ="VN.Internal.OpportunitySequenceUpdate"; // custom id 
+        private const string ParentSequenceScopeKey ="VN.Internal.OpportunitySequenceUpdate";// custom id 
         private const string CommandSequenceAttribute ="vn_commandsequence";
         private const int MainOperationStage = 30;
         private const int PreOperationStage = 20;
