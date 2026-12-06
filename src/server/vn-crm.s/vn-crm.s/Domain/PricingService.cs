@@ -11,8 +11,6 @@ namespace vn_crm.s.Domain
         private const decimal MaximumUnitPrice = 1000000m;
         private const decimal MaximumTotal = 1000000000m;
         private const decimal MaximumSupportedDiscount = 30m;
-
-        // Result of a single Line calculation
         internal sealed class LineAmounts
         {
             public decimal Gross { get; }
@@ -39,8 +37,6 @@ namespace vn_crm.s.Domain
                 DiscountPercent = discountPercent;
             }
         }
-
-        // Result of Opportunity aggregation
         internal sealed class OpportunityAmounts
         {
             public decimal Total { get; }
@@ -52,8 +48,6 @@ namespace vn_crm.s.Domain
                 MaxDiscount = maxDiscount;
             }
         }
-
-        //  Quantity validation
         public static void ValidateQuantity(decimal quantity, Guid correlationId)
         {
             if (quantity <= 0m ||
@@ -67,7 +61,7 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Discount validation
+        //  Disc validation
         public static void ValidateDiscount(decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             if (configuredMaxDiscount < 0m ||
@@ -92,7 +86,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  - Financial rounding
         private static decimal RoundMoney(decimal amount)
         {
             return decimal.Round(
@@ -100,8 +93,6 @@ namespace vn_crm.s.Domain
                 2,
                 MidpointRounding.AwayFromZero);
         }
-
-        //  Calculate a new Line
         public static LineAmounts CalculateLine(decimal quantity, decimal snapshotUnitPrice, decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             ValidateQuantity(quantity, correlationId);
@@ -115,7 +106,6 @@ namespace vn_crm.s.Domain
                 snapshotUnitPrice,
                 correlationId);
 
-            // Protect calculation before persistence
             if (snapshotUnitPrice > MaximumUnitPrice)
             {
                 throw CrmExeption.Create(
@@ -123,7 +113,6 @@ namespace vn_crm.s.Domain
                     "Unit Price exceeds the permitted maximum.",
                     correlationId);
             }
-
             try
             {
                 decimal gross = RoundMoney(

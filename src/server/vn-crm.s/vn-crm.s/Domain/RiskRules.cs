@@ -18,14 +18,12 @@ namespace vn_crm.s.Domain
                 Reasons = reasons.AsReadOnly();
             }
         }
-        //  Evaluate all applicable risk reasons
         public static RiskResult Evaluate(bool isOpen,DateTime? expectedCloseDate,
          DateTime? lastProgressOnUtc,  DateTime? nextFollowUpDate,DateTime utcNow,
         int staleDays)
         {
             var reasons = new List<string>();
 
-            // Closed Opportunities have no risk flag
             if (!isOpen)
             {
                 return new RiskResult(false, false, reasons);

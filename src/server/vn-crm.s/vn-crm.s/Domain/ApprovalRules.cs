@@ -6,14 +6,13 @@ namespace vn_crm.s.Domain
 {  
     internal static class ApprovalRules
     {
-        //  Determine whether approval is required
+        //  mnchouf approval is required
         public static bool RequiresApproval(decimal total,decimal maxDiscount,decimal approvalAmount,decimal approvalDiscount)
         {
             return total >= approvalAmount || maxDiscount > approvalDiscount;
         }
 
-        //  Determine whether the Request
-        // must become Superseded after a real Line change
+  
         public static bool ShouldSupersede(int currentResult)
         {
             return currentResult ==
@@ -21,7 +20,6 @@ namespace vn_crm.s.Domain
                    currentResult ==
                        CrmConstants.ApprovalResult.Approved;
         }
-        //  Validate the commercial snapshot
         public static bool IsApprovedSnapshotValid(
             int result,
             Guid opportunityId,
