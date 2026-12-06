@@ -101,6 +101,7 @@
     <Compile Include="Domain\ApprovalRules.cs" />
     <Compile Include="Domain\RiskRules.cs" />
     <Compile Include="Infrastructure\TransactionCoordinator.cs" />
+    <Compile Include="Security\ProtectedOperationScope.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
