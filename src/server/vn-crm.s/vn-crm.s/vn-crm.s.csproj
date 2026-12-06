@@ -100,6 +100,7 @@
     <Compile Include="Domain\PricingService.cs" />
     <Compile Include="Domain\ApprovalRules.cs" />
     <Compile Include="Domain\RiskRules.cs" />
+    <Compile Include="Infrastructure\TransactionCoordinator.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
