@@ -106,6 +106,7 @@
     <Compile Include="Infrastructure\CrmConfiguration.cs" />
     <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />
     <Compile Include="Plugins\MasterDataValidation.cs" />
+    <Compile Include="Security\IntegrityReader.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />

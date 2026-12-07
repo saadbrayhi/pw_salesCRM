@@ -4,6 +4,7 @@ using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
 using vn_crm.s.Domain;
 using vn_crm.s.Infrastructure;
+using vn_crm.s.Security;
 
 namespace vn_crm.s.Plugins
 {
@@ -21,6 +22,8 @@ namespace vn_crm.s.Plugins
                     "Invalid master data validation registration.",
                     context.CorrelationId);
             }
+
+            if (HandleAlternativeWriteMessage(context)) return;
 
             if (context.MessageName != "Create" && context.MessageName != "Update")
                 return;
@@ -56,6 +59,104 @@ namespace vn_crm.s.Plugins
                     break;
             }
         }
+
+        private static bool HandleAlternativeWriteMessage(IPluginExecutionContext context)
+        {
+            switch (context.MessageName)
+            {
+                case "Delete":
+                    ValidateDelete(context);
+                    return true;
+
+                case "Merge":
+                    ValidateMerge(context);
+                    return true;
+
+                case "Associate":
+                case "Disassociate":
+                    ValidateRelationshipOperation(context);
+                    return true;
+
+                case "SetState":
+                    ValidateSetState(context);
+                    return true;
+
+                default:
+                    return false;
+            }
+        }
+
+        private static bool IsMasterDataTable(string logicalName)
+        {
+            return logicalName == CrmConstants.Tables.Account || logicalName == CrmConstants.Tables.Contact ||
+                   logicalName == CrmConstants.Tables.Product;
+        }
+
+        private static void ValidateDelete(IPluginExecutionContext context)
+        {
+            if (!context.InputParameters.Contains("Target") || !(context.InputParameters["Target"] is EntityReference target))
+            {
+                throw CrmExeption.Create(
+                    "CRM006",
+                    "The delete target is unavailable.",
+                    context.CorrelationId);
+            }
+
+            if (!IsMasterDataTable(target.LogicalName)) return;
+
+            throw CrmExeption.Create(
+                "CRM017",
+                "Master data cannot be deleted through this operation.",
+                context.CorrelationId);
+        }
+
+        private static void ValidateMerge(IPluginExecutionContext context)
+        {
+            if (!context.InputParameters.Contains("Target") || !(context.InputParameters["Target"] is EntityReference target))
+            {
+                throw CrmExeption.Create(
+                    "CRM006",
+                    "The merge target is unavailable.",
+                    context.CorrelationId);
+            }
+            if (target.LogicalName != CrmConstants.Tables.Account && target.LogicalName != CrmConstants.Tables.Contact) return;
+
+            throw CrmExeption.Create(
+                "CRM003",
+                "Account and Contact merging is not supported by this CRM.",
+                context.CorrelationId);
+        }
+        private static void ValidateRelationshipOperation(IPluginExecutionContext context)
+        {
+            if (!context.InputParameters.Contains("Relationship") || !(context.InputParameters["Relationship"] is Relationship relationship))
+            {
+                throw CrmExeption.Create(
+                    "CRM006",
+                    "Invalid relationship operation.",
+                    context.CorrelationId);
+            }
+
+            string relationshipName = relationship.SchemaName;
+
+            // Protect the parent lookup regardless of which side of the relationship is addressed.
+            if (string.Equals(relationshipName, "contact_customer_accounts", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(relationshipName, "contact_customer_contacts", StringComparison.OrdinalIgnoreCase))
+            {
+                throw CrmExeption.Create(
+                    "CRM004",
+                    "The Contact's parent Account cannot be changed or removed.",
+                    context.CorrelationId);
+            }
+
+            if (string.Equals(relationshipName, "account_primary_contact", StringComparison.OrdinalIgnoreCase))
+            {
+                throw CrmExeption.Create(
+                    "CRM004",
+                    "Update the Account's Primary Contact through the supported record save.",
+                    context.CorrelationId);
+            }
+        }
+
         private static void ValidateAccount(PluginContext plugin, Entity account, Entity previousRecord)
         {
             Guid correlationId = plugin.Context.CorrelationId;
@@ -72,7 +173,6 @@ namespace vn_crm.s.Plugins
                     "Account classification is required.",
                     correlationId);
             }
-
             CustomerRules.ValidateAccountType(accountType.Value, correlationId);
 
             EntityReference primaryContact = account.GetAttributeValue<EntityReference>("primarycontactid");
@@ -98,7 +198,7 @@ namespace vn_crm.s.Plugins
                 }
             }
 
-            ValidateCustomerDeactivation(plugin, account, previousRecord, "vn_account");
+            ValidateCustomerDeactivation(plugin, account, previousRecord);
         }
 
         private static void ValidateContact(PluginContext plugin, Entity contact, Entity previousRecord)
@@ -142,7 +242,6 @@ namespace vn_crm.s.Plugins
                     "The Contact's parent Account cannot be changed.",
                     correlationId);
             }
-
             // New Contacts must belong to an active Account.
             if (previousRecord == null)
             {
@@ -162,7 +261,7 @@ namespace vn_crm.s.Plugins
                 }
             }
 
-            ValidateCustomerDeactivation(plugin, contact, previousRecord, "vn_primarycontact");
+            ValidateCustomerDeactivation(plugin, contact, previousRecord);
         }
 
         private static void ValidateProduct(PluginContext plugin, Entity target, Entity product, Entity previousRecord)
@@ -192,8 +291,8 @@ namespace vn_crm.s.Plugins
             {
                 string previousSku = previousRecord.GetAttributeValue<string>("vn_sku");
 
-                if (!string.Equals(previousSku, normalizedSku, StringComparison.Ordinal) &&
-                    HasRelatedRecords(plugin.Service, CrmConstants.Tables.OpportunityLine, "vn_product", product.Id))
+            if (!string.Equals(previousSku, normalizedSku, StringComparison.Ordinal) &&
+                IntegrityReader.HasProductReferences(plugin, product.Id))
                 {
                     throw CrmExeption.Create(
                         "CRM010",
@@ -229,12 +328,9 @@ namespace vn_crm.s.Plugins
             }
         }
 
-        private static void ValidateCustomerDeactivation(
-            PluginContext plugin, Entity customer,
-            Entity previousRecord, string opportunityLookup)
+        private static void ValidateCustomerDeactivation(PluginContext plugin, Entity customer, Entity previousRecord)
         {
-            if (previousRecord == null)
-                return;
+            if (previousRecord == null) return;
 
             OptionSetValue previousState = previousRecord.GetAttributeValue<OptionSetValue>("statecode");
             OptionSetValue currentState = customer.GetAttributeValue<OptionSetValue>("statecode");
@@ -247,19 +343,10 @@ namespace vn_crm.s.Plugins
                     plugin.Context.CorrelationId);
             }
 
-            if (previousState.Value == currentState.Value || currentState.Value != 1)
+            if (previousState.Value == currentState.Value || currentState.Value != CrmConstants.RecordState.Inactive)
                 return;
 
-            QueryExpression query = new QueryExpression(CrmConstants.Tables.Opportunity)
-            {
-                ColumnSet = new ColumnSet(false),
-                TopCount = 1
-            };
-
-            query.Criteria.AddCondition(opportunityLookup, ConditionOperator.Equal, customer.Id);
-            query.Criteria.AddCondition("statecode", ConditionOperator.Equal, CrmConstants.RecordState.Active);
-
-            if (plugin.Service.RetrieveMultiple(query).Entities.Count > 0)
+            if (IntegrityReader.HasOpenOpportunityForCustomer(plugin, customer.ToEntityReference()))
             {
                 throw CrmExeption.Create(
                     "CRM017",
@@ -267,20 +354,23 @@ namespace vn_crm.s.Plugins
                     plugin.Context.CorrelationId);
             }
         }
-
-        private static bool HasRelatedRecords(
-            IOrganizationService service, string tableName,
-            string lookupAttribute, Guid recordId)
+        private static void ValidateSetState(IPluginExecutionContext context)
         {
-            QueryExpression query = new QueryExpression(tableName)
+            if (!context.InputParameters.Contains("EntityMoniker") ||
+            !(context.InputParameters["EntityMoniker"] is EntityReference target))
             {
-                ColumnSet = new ColumnSet(false),
-                TopCount = 1
-            };
+                throw CrmExeption.Create(
+                    "CRM006",
+                    "The state change target is unavailable.",
+                    context.CorrelationId);
+            }
 
-            query.Criteria.AddCondition(lookupAttribute, ConditionOperator.Equal, recordId);
+            if (!IsMasterDataTable(target.LogicalName)) return;
 
-            return service.RetrieveMultiple(query).Entities.Count > 0;
+            throw CrmExeption.Create(
+                "CRM017",
+                "Change the record state through the supported Update operation.",
+                context.CorrelationId);
         }
     }
 }
