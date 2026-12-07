@@ -107,6 +107,7 @@
     <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />
     <Compile Include="Plugins\MasterDataValidation.cs" />
     <Compile Include="Security\IntegrityReader.cs" />
+    <Compile Include="Plugins\SalesGuard.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />

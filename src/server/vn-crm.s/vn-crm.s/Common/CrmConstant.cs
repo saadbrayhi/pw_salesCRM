@@ -1,12 +1,4 @@
-﻿using Microsoft.Xrm.Sdk;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-
-
-namespace vn_crm.s.Common
+﻿namespace vn_crm.s.Common
 {
     internal static class CrmConstants
     {
@@ -17,7 +9,6 @@ namespace vn_crm.s.Common
             public const string Product = "vn_product";
             public const string OpportunityLine = "vn_opportunityline";
             public const string ApprovalRequest = "vn_approvalrequest";
-
             public const string Account = "account";
             public const string Contact = "contact";
             public const string Task = "task";
@@ -28,10 +19,10 @@ namespace vn_crm.s.Common
             public const string ActivityPointer = "activitypointer";
             public const string ActivityParty = "activityparty";
             public const string Team = "team";
-            public const string OpportunityBpf ="vn_opportunitysalesprocess";
+            public const string OpportunityBpf = "vn_opportunitysalesprocess";
             public const string Organization = "organization";
-            public const string EnvironmentVariableDefinition ="environmentvariabledefinition";
-            public const string EnvironmentVariableValue ="environmentvariablevalue";
+            public const string EnvironmentVariableDefinition = "environmentvariabledefinition";
+            public const string EnvironmentVariableValue = "environmentvariablevalue";
         }
 
         public static class CustomApis
@@ -41,11 +32,13 @@ namespace vn_crm.s.Common
             public const string EditOpportunityLine = "vn_EditOpportunityLine";
             public const string ManageDealApproval = "vn_ManageDealApproval";
         }
+
         public static class RecordState
         {
             public const int Active = 0;
             public const int Inactive = 1;
         }
+
         public static class LeadStatus
         {
             public const int New = 100000000;
@@ -53,6 +46,7 @@ namespace vn_crm.s.Common
             public const int Qualified = 100000002;
             public const int Disqualified = 100000003;
         }
+
         public static class OpportunityStatus
         {
             public const int Open = 100000000;
@@ -92,11 +86,13 @@ namespace vn_crm.s.Common
             public const int Customer = 100000001;
             public const int Partner = 100000002;
         }
+
         public static class PreferredMethod
         {
             public const int Email = 100000000;
             public const int Phone = 100000001;
         }
+
         public static class LeadSource
         {
             public const int Website = 100000000;
@@ -119,6 +115,7 @@ namespace vn_crm.s.Common
             public const int NoResponse = 100000002;
             public const int Duplicate = 100000003;
         }
+
         public static class LossReason
         {
             public const int Price = 100000000;
@@ -127,6 +124,61 @@ namespace vn_crm.s.Common
             public const int NoBudget = 100000003;
             public const int NoDecision = 100000004;
             public const int Other = 100000005;
-        }        
+        }
+
+        public static class Fields
+        {
+            public const string Name = "vn_name";
+            public const string Need = "vn_need";
+            public const string DecisionMaker = "vn_decisionmaker";
+            public const string ProposalSummary = "vn_proposalsummary";
+            public const string ExpectedCloseDate = "vn_expectedclosedate";
+            public const string Budget = "vn_budget";
+            public const string BuyingTargetDate = "vn_buyingtargetdate";
+            public const string NextStep = "vn_nextstep";
+            public const string NextFollowUpDate = "vn_nextfollowupdate";
+            public const string Account = "vn_account";
+            public const string Contact = "vn_contact";
+            public const string Opportunity = Tables.Opportunity;
+            public const string QualifiedOn = "vn_qualifiedon";
+            public const string DisqualifiedOn = "vn_disqualifiedon";
+            public const string FirstName = "vn_firstname";
+            public const string LastName = "vn_lastname";
+            public const string CompanyName = "vn_companyname";
+            public const string Email = "vn_email";
+            public const string Phone = "vn_phone";
+            public const string Source = "vn_source";
+            public const string Rating = "vn_rating";
+            public const string DisqualificationReason = "vn_disqualificationreason";
+            public const string DisqualificationComments = "vn_disqualificationcomments";
+            public const string DuplicateOf = "vn_duplicateof";
+            public const string StateCode = "statecode";
+            public const string StatusCode = "statuscode";
+            public const string OwnerId = "ownerid";
+            public const string OwningBusinessUnit = "owningbusinessunit";
+            public const string TransactionCurrencyId = "transactioncurrencyid";
+            public const string LeadId = "vn_leadid";
+            public const string LastProgressOn = "vn_lastprogresson";
+            public const string Stage = "vn_stage";
+            public const string BaseCurrencyId = "basecurrencyid";
+        }
+        public static class Messages
+        {
+            public const string Create = "Create";
+            public const string Update = "Update";
+            public const string Associate = "Associate";
+            public const string Disassociate = "Disassociate";
+        }
+        public static class Parameters
+        {
+            public const string Target = "Target";
+            public const string Relationship = "Relationship";
+            public const string RelatedEntities = "RelatedEntities";
+        }
+        public static class Pipeline
+        {
+            public const int PreOperation = 20;
+            public const int Synchronous = 0;
+        }
     }
 }
