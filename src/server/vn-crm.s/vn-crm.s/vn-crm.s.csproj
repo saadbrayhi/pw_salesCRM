@@ -104,6 +104,8 @@
     <Compile Include="Security\ProtectedOperationScope.cs" />
     <Compile Include="Security\CallerAuthorization.cs" />
     <Compile Include="Infrastructure\CrmConfiguration.cs" />
+    <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />
+    <Compile Include="Plugins\MasterDataValidation.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
