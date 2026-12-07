@@ -18,6 +18,7 @@ namespace vn_crm.s.Infrastructure
         public const string SalesABusinessUnitId = "vn_SalesABusinessUnitId";
         public const string SalesBBusinessUnitId = "vn_SalesBBusinessUnitId";
         public const string InternalWriterId = "vn_InternalWriterId";
+        public const string IntegrityReaderId = "vn_IntegrityReaderId";
         public const string AutomationWorkerId = "vn_AutomationWorkerId";
         private static string ReadRequiredValue(PluginContext plugin, string schemaName)
         {
