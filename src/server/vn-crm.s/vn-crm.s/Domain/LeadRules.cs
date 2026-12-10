@@ -42,6 +42,13 @@ namespace vn_crm.s.Domain
                     "Next follow-up date is required.",
                     correlationId);
             }
+            if (budget.HasValue && budget.Value < 0m)
+            {
+                throw CrmExeption.Create(
+                    "CRM001",
+                    "Budget cannot be negative.",
+                    correlationId);
+            }
         }
 
         // Contact information
