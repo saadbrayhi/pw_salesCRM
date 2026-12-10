@@ -4,18 +4,17 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
+using vn_crm.s.Security;
 
 namespace vn_crm.s.Infrastructure
 {
     internal static class TransactionCoordinator
     {
-        private const string CommandSequence ="vn_commandsequence";
-        private const int ConcurrencyVersionMismatch =-2147088254;// Microsoft's documented error code for a RowVersion mismatch
+        private const int ConcurrencyVersionMismatch = -2147088254;
+
         public static void EnsureTransaction(IPluginExecutionContext context)
-        // 0 = Synchronous 1 = Asynchronous
         {
-            if (context.Mode != 0 ||
-                !context.IsInTransaction)
+            if (context.Mode != CrmConstants.Pipeline.Synchronous || !context.IsInTransaction)
             {
                 throw CrmExeption.Create(
                     "CRM006",
@@ -23,10 +22,8 @@ namespace vn_crm.s.Infrastructure
                     context.CorrelationId);
             }
         }
-        // Accept SDK RowVersion or Web API ETag.
-        public static string NormalizeRowVersion(
-            string rowVersion,
-            Guid correlationId)
+
+        public static string NormalizeRowVersion(string rowVersion, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(rowVersion))
             {
@@ -35,29 +32,38 @@ namespace vn_crm.s.Infrastructure
                     "RowVersion is required. Refresh the record.",
                     correlationId);
             }
+
             string value = rowVersion.Trim();
-            if (value.StartsWith(
-                    "W/\"", StringComparison.Ordinal) &&
-                value.EndsWith(
-                    "\"", StringComparison.Ordinal))
+
+            if (value.StartsWith("W/", StringComparison.Ordinal))
             {
-                value = value.Substring(
-                    3, value.Length - 4);
+                if (value.Length <= 4 || !value.StartsWith("W/\"", StringComparison.Ordinal) || !value.EndsWith("\"", StringComparison.Ordinal))
+                {
+                    throw CrmExeption.Create(
+                        "CRM021",
+                        "Invalid RowVersion. Refresh the record.",
+                        correlationId);
+                }
+
+                value = value.Substring(3, value.Length - 4);
             }
 
-            if (string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value) || value.Contains("\""))
             {
                 throw CrmExeption.Create(
                     "CRM021",
                     "Invalid RowVersion. Refresh the record.",
                     correlationId);
             }
+
             return value;
         }
-        public static void ValidateRowVersion(Entity record,string expectedRowVersion,Guid correlationId)
+
+        public static void ValidateRowVersion(Entity record, string expectedRowVersion, Guid correlationId)
         {
             string expected = NormalizeRowVersion(expectedRowVersion, correlationId);
-            if (!string.Equals(record.RowVersion,expected,StringComparison.Ordinal))
+
+            if (!string.Equals(record.RowVersion, expected, StringComparison.Ordinal))
             {
                 throw CrmExeption.Create(
                     "CRM021",
@@ -65,71 +71,70 @@ namespace vn_crm.s.Infrastructure
                     correlationId);
             }
         }
-        public static int CompareAndBump(PluginContext plugin,Guid opportunityId,
-        string expectedRowVersion)
+
+        public static int CompareAndBump(PluginContext plugin, Guid opportunityId, string expectedRowVersion)
         {
-            EnsureTransaction(plugin.Context);// we verify if he sync and in dv transaction
+            EnsureTransaction(plugin.Context);
+
             Guid correlationId = plugin.Context.CorrelationId;
             string expected = NormalizeRowVersion(expectedRowVersion, correlationId);
 
             Entity opportunity = plugin.Service.Retrieve(
                 CrmConstants.Tables.Opportunity,
                 opportunityId,
-                new ColumnSet(CommandSequence));
+                new ColumnSet(CrmConstants.Fields.CommandSequence));
 
-            ValidateRowVersion(opportunity,expected,correlationId);
+            ValidateRowVersion(opportunity, expected, correlationId);
 
-            if (!opportunity.Contains(CommandSequence) || !(opportunity[CommandSequence] is int))
+            if (!opportunity.Contains(CrmConstants.Fields.CommandSequence) || !(opportunity[CrmConstants.Fields.CommandSequence] is int currentSequence))
             {
                 throw CrmExeption.Create(
                     "CRM006",
                     "Opportunity command sequence is unavailable.",
                     correlationId);
             }
-            int currentSequence =opportunity.GetAttributeValue<int>(CommandSequence);
+
             if (currentSequence < 0 || currentSequence == int.MaxValue)
             {
                 throw CrmExeption.Create(
                     "CRM006",
-                    "Invalid opportunity command sequence.",
+                    "Invalid Opportunity command sequence.",
                     correlationId);
             }
 
             int nextSequence = currentSequence + 1;
 
-            Entity update = new Entity(
-                CrmConstants.Tables.Opportunity,
-                opportunityId);
-
-            update.RowVersion = expected;
-            update[CommandSequence] = nextSequence;
+            Entity update = new Entity(CrmConstants.Tables.Opportunity, opportunityId)
+            {
+                RowVersion = expected,
+                [CrmConstants.Fields.CommandSequence] = nextSequence
+            };
 
             UpdateRequest request = new UpdateRequest
             {
                 Target = update,
                 ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
             };
-
-            // send the update request to Dataverse
+            
             try
             {
-                plugin.Service.Execute(request);
+                ProtectedOperationScope.ExecuteOpportunitySequenceUpdate(plugin, request);
             }
-            catch (FaultException<OrganizationServiceFault> ex) 
+            catch (FaultException<OrganizationServiceFault> exception)
             {
-                if (ex.Detail.ErrorCode == ConcurrencyVersionMismatch)
+                if (exception.Detail.ErrorCode == ConcurrencyVersionMismatch)
                 {
                     throw CrmExeption.Create(
                         "CRM021",
                         "The record has changed. Refresh before retrying.",
                         correlationId);
                 }
+
                 throw;
             }
 
             plugin.Tracing.Trace(
-                "EXT02 parent latch acquired. " +
-                "CommandSequence: {0}. CorrelationId: {1}",
+                "EXT02 parent latch acquired. CommandSequence: {0}. CorrelationId: {1}",
                 nextSequence,
                 correlationId);
 
