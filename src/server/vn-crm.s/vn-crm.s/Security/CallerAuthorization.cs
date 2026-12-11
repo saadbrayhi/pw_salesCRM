@@ -5,6 +5,8 @@ using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Crm.Sdk.Messages;
 using vn_crm.s.Common;
 using vn_crm.s.Infrastructure;
+using Microsoft.Xrm.Sdk.Messages;
+using Microsoft.Xrm.Sdk.Metadata;
 
 namespace vn_crm.s.Security
 {
@@ -77,44 +79,60 @@ namespace vn_crm.s.Security
                     plugin.Context.CorrelationId);
             }
         }
-        public static void RequireTablePrivilege(PluginContext plugin, Guid privilegeId)
+        public static void RequireTablePrivileges(PluginContext plugin, string tableName, params PrivilegeType[] requiredPrivileges)
         {
             IOrganizationService callerService = GetInitiatingUserService(plugin);
 
-            if (privilegeId == Guid.Empty)
+            RetrieveEntityRequest metadataRequest = new RetrieveEntityRequest
             {
-                throw CrmExeption.Create(
-                    "CRM006",
-                    "The required privilege configuration is unavailable.",
-                    plugin.Context.CorrelationId);
-            }
+                LogicalName = tableName,
+                EntityFilters = EntityFilters.Privileges,
+                RetrieveAsIfPublished = false
+            };
 
-            RetrieveUserPrivilegesRequest request = new RetrieveUserPrivilegesRequest
+            RetrieveEntityResponse metadataResponse =
+                (RetrieveEntityResponse)callerService.Execute(metadataRequest);
+
+            SecurityPrivilegeMetadata[] tablePrivileges =
+                metadataResponse.EntityMetadata.Privileges;
+
+            RetrieveUserPrivilegesRequest userRequest = new RetrieveUserPrivilegesRequest
             {
                 UserId = plugin.Context.InitiatingUserId
             };
 
-            RetrieveUserPrivilegesResponse response =
-                (RetrieveUserPrivilegesResponse)callerService.Execute(request);
+            RetrieveUserPrivilegesResponse userResponse =
+                (RetrieveUserPrivilegesResponse)callerService.Execute(userRequest);
 
-            bool hasPrivilege = response.RolePrivileges.Any(
-                privilege => privilege.PrivilegeId == privilegeId);
-
-            if (!hasPrivilege)
+            foreach (PrivilegeType requiredPrivilege in requiredPrivileges)
             {
-                throw CrmExeption.Create(
-                    "CRM006",
-                    "The required table privilege is missing.",
-                    plugin.Context.CorrelationId);
+                SecurityPrivilegeMetadata privilege = tablePrivileges?.FirstOrDefault(
+                    item => item.PrivilegeType == requiredPrivilege);
+
+                if (privilege == null || !userResponse.RolePrivileges.Any(
+                    item => item.PrivilegeId == privilege.PrivilegeId))
+                {
+                    throw CrmExeption.Create(
+                        "CRM006",
+                        "The caller does not have the required " +
+                        requiredPrivilege + " privilege on " + tableName + ".",
+                        plugin.Context.CorrelationId);
+                }
             }
         }
 
         public static bool HasDirectRole(PluginContext plugin, Guid configuredRootRoleId)
         {
-            if (configuredRootRoleId == Guid.Empty)
-            {
+            return HasDirectRole(
+                plugin,
+                plugin.Context.InitiatingUserId,
+                configuredRootRoleId);
+        }
+
+        public static bool HasDirectRole(PluginContext plugin, Guid userId, Guid configuredRootRoleId)
+        {
+            if (configuredRootRoleId == Guid.Empty || userId == Guid.Empty)
                 return false;
-            }
 
             IOrganizationService callerService = GetInitiatingUserService(plugin);
 
@@ -124,10 +142,13 @@ namespace vn_crm.s.Security
                 TopCount = 1
             };
 
-            // Match the configured role identity, including its BU-specific copies.
             query.Criteria.FilterOperator = LogicalOperator.Or;
-            query.Criteria.AddCondition("roleid", ConditionOperator.Equal, configuredRootRoleId);
-            query.Criteria.AddCondition("parentrootroleid", ConditionOperator.Equal, configuredRootRoleId);
+
+            query.Criteria.AddCondition(
+                "roleid", ConditionOperator.Equal, configuredRootRoleId);
+
+            query.Criteria.AddCondition(
+                "parentrootroleid", ConditionOperator.Equal, configuredRootRoleId);
 
             LinkEntity userRoleLink = query.AddLink(
                 "systemuserroles",
@@ -137,7 +158,7 @@ namespace vn_crm.s.Security
             userRoleLink.LinkCriteria.AddCondition(
                 "systemuserid",
                 ConditionOperator.Equal,
-                plugin.Context.InitiatingUserId);
+                userId);
 
             return callerService.RetrieveMultiple(query).Entities.Count > 0;
         }

@@ -108,6 +108,9 @@
     <Compile Include="Plugins\MasterDataValidation.cs" />
     <Compile Include="Security\IntegrityReader.cs" />
     <Compile Include="Plugins\SalesGuard.cs" />
+    <Compile Include="Custom-Api\QualificationData.cs" />
+    <Compile Include="Custom-Api\QualifyLead.cs" />
+    <Compile Include="Infrastructure\OpportunityProcessService.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />

@@ -67,6 +67,9 @@ namespace vn_crm.s.Plugins
                     "Invalid SalesGuard registration.",
                     context.CorrelationId);
             }
+            if (ProtectedOperationScope.IsAuthorizedQualificationWrite(context))
+                return;
+                
             if (context.MessageName == CrmConstants.Messages.Associate ||
                 context.MessageName == CrmConstants.Messages.Disassociate)
             {

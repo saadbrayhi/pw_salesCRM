@@ -23,6 +23,8 @@
             public const string Organization = "organization";
             public const string EnvironmentVariableDefinition = "environmentvariabledefinition";
             public const string EnvironmentVariableValue = "environmentvariablevalue";
+            public const string Workflow = "workflow";
+            public const string ProcessStage = "processstage";
         }
 
         public static class CustomApis
@@ -161,7 +163,41 @@
             public const string LastProgressOn = "vn_lastprogresson";
             public const string Stage = "vn_stage";
             public const string BaseCurrencyId = "basecurrencyid";
+            public const string IsDisabled = "isdisabled";
+            public const string BusinessUnitId = "businessunitid";
+            public const string UniqueName = "uniquename";
+            public const string StageName = "stagename";
+            public const string Category = "category";
+
+            // Qualification and Opportunity fields
+            public const string PrimaryContact = "vn_primarycontact";
+            public const string OriginatingLead = "vn_originatinglead";
+            public const string Probability = "vn_probability";
+            public const string Total = "vn_total";
+            public const string MaxDiscount = "vn_maxdiscount";
+            public const string CommandSequence = "vn_commandsequence";
+            public const string CurrentApproval = "vn_currentapproval";
+            public const string StageEnteredOn = "vn_stageenteredon";
+
+            // Native customer fields
+            public const string NativeName = "name";
+            public const string NativeFirstName = "firstname";
+            public const string NativeLastName = "lastname";
+            public const string NativeEmail = "emailaddress1";
+            public const string NativeMobilePhone = "mobilephone";
+            public const string NativeParentCustomer = "parentcustomerid";
+            public const string NativePrimaryContact = "primarycontactid";
+            public const string AccountType = "vn_accounttype";
+            public const string PreferredMethod = "vn_preferredmethod";
+            public const string DoNotContact = "vn_donotcontact";
+
+            // Business Process Flow fields
+            public const string BpfOpportunity = "bpf_vn_opportunityid";
+            public const string ActiveStageId = "activestageid";
+            public const string TraversedPath = "traversedpath";
+            public const string ProcessId = "processid";
         }
+
         public static class Messages
         {
             public const string Create = "Create";
@@ -169,16 +205,39 @@
             public const string Associate = "Associate";
             public const string Disassociate = "Disassociate";
         }
+
         public static class Parameters
         {
             public const string Target = "Target";
             public const string Relationship = "Relationship";
             public const string RelatedEntities = "RelatedEntities";
+
+            // EXT10 request parameters
+            public const string ExpectedRowVersion = "ExpectedRowVersion";
+            public const string OpportunityName = "OpportunityName";
+            public const string ExpectedCloseDate = "ExpectedCloseDate";
+            public const string ExistingAccountId = "ExistingAccountId";
+            public const string ExistingContactId = "ExistingContactId";
+
+            // EXT10 response properties
+            public const string AccountId = "AccountId";
+            public const string ContactId = "ContactId";
+            public const string OpportunityId = "OpportunityId";
+            public const string WasAlreadyQualified = "WasAlreadyQualified";
+            public const string CorrelationId = "CorrelationId";
         }
+
         public static class Pipeline
         {
             public const int PreOperation = 20;
+            public const int MainOperation = 30;
             public const int Synchronous = 0;
+        }
+        public static class BusinessProcess
+        {
+            public const int Category = 4;
+            public const int Activated = 1;
+            public const string QualifyStageName = "Qualify";
         }
     }
 }
