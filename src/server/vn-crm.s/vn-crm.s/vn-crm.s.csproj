@@ -111,6 +111,7 @@
     <Compile Include="Custom-Api\QualificationData.cs" />
     <Compile Include="Custom-Api\QualifyLead.cs" />
     <Compile Include="Infrastructure\OpportunityProcessService.cs" />
+    <Compile Include="Custom-Api\TransitionData.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />

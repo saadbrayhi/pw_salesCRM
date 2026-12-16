@@ -168,6 +168,11 @@
             public const string UniqueName = "uniquename";
             public const string StageName = "stagename";
             public const string Category = "category";
+            public const string ActualCloseDate = "vn_actualclosedate";
+            public const string ClosedAmount = "vn_closedamount";
+            public const string CloseComments = "vn_closecomments";
+            public const string LossReason = "vn_lossreason";
+            public const string CreatedOn = "createdon";
 
             // Qualification and Opportunity fields
             public const string PrimaryContact = "vn_primarycontact";
@@ -218,13 +223,23 @@
             public const string ExpectedCloseDate = "ExpectedCloseDate";
             public const string ExistingAccountId = "ExistingAccountId";
             public const string ExistingContactId = "ExistingContactId";
-
             // EXT10 response properties
             public const string AccountId = "AccountId";
             public const string ContactId = "ContactId";
             public const string OpportunityId = "OpportunityId";
             public const string WasAlreadyQualified = "WasAlreadyQualified";
             public const string CorrelationId = "CorrelationId";
+
+              // EXT11 request parameters
+            public const string Command = "Command";
+            public const string TargetStage = "TargetStage";
+            public const string Comments = "Comments";
+            public const string ActualCloseDate = "ActualCloseDate";
+            public const string LossReasonParam = "LossReason";
+            // EXT11 response parameters
+            public const string Stage = "Stage";
+            public const string StatusReason = "StatusReason";
+            public const string CommandSequence = "CommandSequence";
         }
 
         public static class Pipeline
