@@ -1,5 +1,4 @@
 using System;
-using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -19,16 +18,14 @@ namespace vn_crm.s.CustomApi
         public void Execute(IServiceProvider serviceProvider)
         {
             PluginContext plugin = new PluginContext(serviceProvider);
-            OpportunityCommand.RequireRoot(plugin.Context, CrmConstants.CustomApis.EditOpportunityLine);
-            LineCommandData data = LineCommandData.Read(plugin.Context);
-
             try
             {
-                ApplyChange(plugin, data);
+                OpportunityCommand.RequireRoot(plugin.Context, CrmConstants.CustomApis.EditOpportunityLine);
+                ApplyChange(plugin, LineCommandData.Read(plugin.Context));
             }
-            catch (FaultException<OrganizationServiceFault> error)
+            catch (Exception error)
             {
-                throw OpportunityCommand.DataverseFailure(plugin, error,
+                throw CrmExeption.FromApiFailure(error, plugin.Context.CorrelationId, plugin.Tracing,
                     "The Line change could not be completed. Refresh the Opportunity and check the Line before retrying.");
             }
         }
@@ -90,12 +87,11 @@ namespace vn_crm.s.CustomApi
             ProductRules.ValidateName(name, correlationId);
             ProductRules.ValidateSku(sku, correlationId);
             Money price = product.GetAttributeValue<Money>(Fields.UnitPrice);
-            ProductRules.ValidateUnitPrice(price?.Value, correlationId);
             if (!OpportunityCommand.MatchesCurrency(product, currency))
                 throw CrmExeption.Create("CRM008", "The Product must use the environment base currency.", correlationId);
 
             decimal maxDiscount = CrmConfiguration.ReadRequiredDecimal(plugin, CrmConfiguration.MaxDiscount);
-            PricingService.LineAmounts amounts = PricingService.CalculateLine(data.Quantity.Value, price.Value,
+            PricingService.LineAmounts amounts = PricingService.CalculateLine(data.Quantity.Value, price?.Value,
                 data.DiscountPercent.Value, maxDiscount, correlationId);
 
             return new Entity(Tables.OpportunityLine, data.LineId)

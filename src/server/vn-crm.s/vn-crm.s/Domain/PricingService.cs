@@ -8,7 +8,6 @@ namespace vn_crm.s.Domain
     internal static class PricingService
     {
         private const decimal MaximumQuantity = 10000m;
-        private const decimal MaximumUnitPrice = 1000000m;
         private const decimal MaximumTotal = 1000000000m;
         private const decimal MaximumSupportedDiscount = 30m;
         internal sealed class LineAmounts
@@ -93,7 +92,7 @@ namespace vn_crm.s.Domain
                 2,
                 MidpointRounding.AwayFromZero);
         }
-        public static LineAmounts CalculateLine(decimal quantity, decimal snapshotUnitPrice, decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
+        public static LineAmounts CalculateLine(decimal quantity, decimal? snapshotUnitPrice, decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             ValidateQuantity(quantity, correlationId);
 
@@ -106,17 +105,10 @@ namespace vn_crm.s.Domain
                 snapshotUnitPrice,
                 correlationId);
 
-            if (snapshotUnitPrice > MaximumUnitPrice)
-            {
-                throw CrmExeption.Create(
-                    "CRM008",
-                    "Unit Price exceeds the permitted maximum.",
-                    correlationId);
-            }
             try
             {
                 decimal gross = RoundMoney(
-                    quantity * snapshotUnitPrice);
+                    quantity * snapshotUnitPrice.Value);
 
                 decimal discountAmount = RoundMoney(
                     gross * discountPercent / 100m);

@@ -1,5 +1,4 @@
 using System;
-using System.ServiceModel;
 using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Metadata;
@@ -66,15 +65,6 @@ namespace vn_crm.s.Infrastructure
         {
             EntityReference saved = row.GetAttributeValue<EntityReference>(Fields.TransactionCurrencyId);
             return saved != null && saved.LogicalName == currency.LogicalName && saved.Id == currency.Id;
-        }
-
-        public static InvalidPluginExecutionException DataverseFailure(PluginContext plugin,
-            FaultException<OrganizationServiceFault> exception, string message)
-        {
-            Guid correlationId = plugin.Context.CorrelationId;
-            plugin.Tracing.Trace("{0} Dataverse fault {1}. CorrelationId: {2}",
-                plugin.Context.MessageName, exception.Detail?.ErrorCode, correlationId);
-            return CrmExeption.Create("CRM006", message, correlationId);
         }
     }
 }

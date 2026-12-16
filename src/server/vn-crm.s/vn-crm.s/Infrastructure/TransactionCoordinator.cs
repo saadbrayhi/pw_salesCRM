@@ -1,5 +1,4 @@
 using System;
-using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
@@ -10,8 +9,6 @@ namespace vn_crm.s.Infrastructure
 {
     internal static class TransactionCoordinator
     {
-        private const int ConcurrencyVersionMismatch = -2147088254;
-
         public static void EnsureTransaction(IPluginExecutionContext context)
         {
             if (context.Mode != CrmConstants.Pipeline.Synchronous || !context.IsInTransaction)
@@ -116,22 +113,7 @@ namespace vn_crm.s.Infrastructure
                 ConcurrencyBehavior = ConcurrencyBehavior.IfRowVersionMatches
             };
             
-            try
-            {
-                ProtectedOperationScope.ExecuteOpportunitySequenceUpdate(plugin, request);
-            }
-            catch (FaultException<OrganizationServiceFault> exception)
-            {
-                if (exception.Detail.ErrorCode == ConcurrencyVersionMismatch)
-                {
-                    throw CrmExeption.Create(
-                        "CRM021",
-                        "The record has changed. Refresh before retrying.",
-                        correlationId);
-                }
-
-                throw;
-            }
+            ProtectedOperationScope.ExecuteOpportunitySequenceUpdate(plugin, request);
 
             plugin.Tracing.Trace(
                 "EXT02 parent latch acquired. CommandSequence: {0}. CorrelationId: {1}",

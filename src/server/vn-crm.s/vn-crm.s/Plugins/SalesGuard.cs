@@ -136,6 +136,7 @@ namespace vn_crm.s.Plugins
                 if (ProtectedOperationScope.IsAuthorizedOpportunitySequenceUpdate(context))
                     return;
 
+                CallerAuthorization.RejectTechnicalSalesCaller(plugin, includeExecutionUser: true);
                 ValidateOpportunityUpdate(plugin, RequireTarget(context));
                 return;
             }
@@ -320,6 +321,7 @@ namespace vn_crm.s.Plugins
 
             Entity effectiveRecord = EntitySnapshotHelper.MergeAttributes(previousRecord, target);
 
+            OpportunityRules.ValidateBudget(target.GetAttributeValue<Money>(CrmConstants.Fields.Budget)?.Value, context.CorrelationId);
             ValidateStageRequirements(plugin, effectiveRecord);
             ValidateBaseCurrency(plugin, effectiveRecord);
 

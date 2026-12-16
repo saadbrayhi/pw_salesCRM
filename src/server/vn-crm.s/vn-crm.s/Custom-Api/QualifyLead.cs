@@ -1,5 +1,4 @@
 using System;
-using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Xrm.Sdk.Messages;
@@ -16,8 +15,20 @@ namespace vn_crm.s.CustomApi
         public void Execute(IServiceProvider serviceProvider)
         {
             PluginContext plugin = new PluginContext(serviceProvider);
-            IPluginExecutionContext context = plugin.Context;
+            try
+            {
+                ExecuteQualification(plugin);
+            }
+            catch (Exception error)
+            {
+                throw CrmExeption.FromApiFailure(error, plugin.Context.CorrelationId, plugin.Tracing,
+                    "The Lead could not be qualified. Refresh the Lead to check its current status.");
+            }
+        }
 
+        private static void ExecuteQualification(PluginContext plugin)
+        {
+            IPluginExecutionContext context = plugin.Context;
             ValidateExecutionContext(context);
             CallerAuthorization.RejectTechnicalSalesCaller(plugin);
 

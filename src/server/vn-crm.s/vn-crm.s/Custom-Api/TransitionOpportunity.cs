@@ -1,5 +1,4 @@
 using System;
-using System.ServiceModel;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
@@ -17,16 +16,15 @@ namespace vn_crm.s.CustomApi
         {
             PluginContext plugin = new PluginContext(serviceProvider);
             IPluginExecutionContext context = plugin.Context;
-            OpportunityCommand.RequireRoot(context, CrmConstants.CustomApis.TransitionOpportunity);
-            TransitionData data = TransitionData.Read(context);
-
             try
             {
-                ExecuteTransition(plugin, data);
+                OpportunityCommand.RequireRoot(context, CrmConstants.CustomApis.TransitionOpportunity);
+                ExecuteTransition(plugin, TransitionData.Read(context));
             }
-            catch (FaultException<OrganizationServiceFault> error)
+            catch (Exception error)
             {
-                throw OpportunityCommand.DataverseFailure(plugin, error, "The Opportunity transition could not be completed.");
+                throw CrmExeption.FromApiFailure(error, context.CorrelationId, plugin.Tracing,
+                    "The Opportunity transition could not be completed.");
             }
         }
 

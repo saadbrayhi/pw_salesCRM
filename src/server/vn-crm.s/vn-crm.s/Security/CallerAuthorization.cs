@@ -27,15 +27,21 @@ namespace vn_crm.s.Security
             return plugin.ServiceFactory.CreateOrganizationService(initiatingUserId);
         }
 
-        public static void RejectTechnicalSalesCaller(PluginContext plugin)
+        public static void RejectTechnicalSalesCaller(PluginContext plugin, bool includeExecutionUser = false)
         {
-            Guid caller = plugin.Context.InitiatingUserId;
-            if (caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.AutomationWorkerId) ||
-                caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId) ||
-                caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.IntegrityReaderId))
+            IPluginExecutionContext context = plugin.Context;
+            Guid initiatingUser = context.InitiatingUserId;
+            Guid executionUser = includeExecutionUser ? context.UserId : initiatingUser;
+
+            if (initiatingUser == Guid.Empty || executionUser == Guid.Empty)
+                throw CrmExeption.Create("CRM006", "The sales caller could not be identified.", context.CorrelationId);
+
+            foreach (string schemaName in new[] { CrmConfiguration.AutomationWorkerId, CrmConfiguration.InternalWriterId,
+                CrmConfiguration.IntegrityReaderId })
             {
-                throw CrmExeption.Create("CRM006", "This operation requires an authorized sales user.",
-                    plugin.Context.CorrelationId);
+                Guid technicalUser = CrmConfiguration.ReadRequiredGuid(plugin, schemaName);
+                if (technicalUser == initiatingUser || technicalUser == executionUser)
+                    throw CrmExeption.Create("CRM006", "This operation requires an authorized sales user.", context.CorrelationId);
             }
         }
 

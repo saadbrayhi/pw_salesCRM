@@ -1,10 +1,11 @@
 using System;
-using System.ServiceModel;
+using System.Collections.Generic;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
 using vn_crm.s.Infrastructure;
+using Fields = vn_crm.s.Common.CrmConstants.Fields;
 
 namespace vn_crm.s.Security
 {
@@ -15,7 +16,25 @@ namespace vn_crm.s.Security
         private const string QualificationWriterKey = "VN.Internal.QualificationWriter";
         private const string QualificationMessageKey = "VN.Internal.QualificationMessage";
         private const string QualifiedOpportunityKey = "VN.Internal.QualifiedOpportunity";
-        private const int ConcurrencyVersionMismatch = -2147088254;
+        private static readonly HashSet<string> QualificationOpportunityFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            Fields.Name, Fields.Account, Fields.PrimaryContact, Fields.OriginatingLead, Fields.OwnerId,
+            Fields.TransactionCurrencyId, Fields.StateCode, Fields.StatusCode, Fields.Stage, Fields.Probability,
+            Fields.ExpectedCloseDate, Fields.Total, Fields.MaxDiscount, Fields.CommandSequence, Fields.LastProgressOn,
+            Fields.StageEnteredOn, Fields.Need, Fields.NextStep, Fields.NextFollowUpDate, Fields.Budget,
+            Fields.BuyingTargetDate, Fields.ProcessId
+        };
+
+        private static readonly HashSet<string> QualificationLeadFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            Fields.Account, Fields.Contact, Fields.Opportunity, Fields.QualifiedOn, Fields.StateCode, Fields.StatusCode
+        };
+
+        private static readonly HashSet<string> QualificationBpfFields = new HashSet<string>(StringComparer.Ordinal)
+        {
+            Fields.BpfOpportunity, Fields.ActiveStageId, Fields.TraversedPath
+        };
+
         private static bool IsValidRoot(IPluginExecutionContext context)
         {
             return context != null &&
@@ -206,6 +225,7 @@ namespace vn_crm.s.Security
 
             if (!IsQualificationRoot(context, out _) ||
                 target == null || target.Id == Guid.Empty ||
+                !HasQualificationFields(target, message) ||
                 writerId == Guid.Empty ||
                 context.SharedVariables.Contains(QualificationScopeKey))
             {
@@ -218,6 +238,40 @@ namespace vn_crm.s.Security
             context.SharedVariables.Add(QualificationScopeKey, CopyPayload(target));
             context.SharedVariables.Add(QualificationMessageKey, message);
             context.SharedVariables.Add(QualificationWriterKey, writerId);
+        }
+
+        private static bool HasQualificationFields(Entity target, string message, bool allowLeadSubset = false)
+        {
+            HashSet<string> fields;
+            if (message == CrmConstants.Messages.Create && target.LogicalName == CrmConstants.Tables.Opportunity)
+            {
+                fields = QualificationOpportunityFields;
+            }
+            else if (message == CrmConstants.Messages.Create && target.LogicalName == CrmConstants.Tables.OpportunityBpf)
+            {
+                fields = QualificationBpfFields;
+                if (target.Attributes.Count != fields.Count)
+                    return false;
+            }
+            else if (message == CrmConstants.Messages.Update && target.LogicalName == CrmConstants.Tables.Lead)
+            {
+                fields = QualificationLeadFields;
+                // Dataverse can dispatch state/status separately from the other Lead attributes.
+                if (!allowLeadSubset && target.Attributes.Count != fields.Count)
+                    return false;
+            }
+            else
+            {
+                return false;
+            }
+
+            foreach (string field in target.Attributes.Keys)
+            {
+                if (!fields.Contains(field))
+                    return false;
+            }
+
+            return target.Attributes.Count != 0;
         }
 
         private static void EndQualificationWrite(IPluginExecutionContext context)
@@ -362,18 +416,6 @@ namespace vn_crm.s.Security
             {
                 plugin.Service.Execute(request);
             }
-            catch (FaultException<OrganizationServiceFault> exception)
-            {
-                if (exception.Detail.ErrorCode == ConcurrencyVersionMismatch)
-                {
-                    throw CrmExeption.Create(
-                        "CRM021",
-                        "The Lead has changed. Refresh before retrying.",
-                        context.CorrelationId);
-                }
-
-                throw;
-            }
             finally
             {
                 EndQualificationWrite(context);
@@ -409,7 +451,8 @@ namespace vn_crm.s.Security
             if (target.Id != authorizedPayload.Id ||
                 target.LogicalName != authorizedPayload.LogicalName ||
                 target.LogicalName != context.PrimaryEntityName ||
-                target.Attributes.Count == 0)
+                !HasQualificationFields(authorizedPayload, message) ||
+                !HasQualificationFields(target, message, allowLeadSubset: true))
                 return false;
 
             if (target.LogicalName == CrmConstants.Tables.Opportunity)

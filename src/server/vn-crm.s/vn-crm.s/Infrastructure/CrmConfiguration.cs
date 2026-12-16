@@ -66,19 +66,5 @@ namespace vn_crm.s.Infrastructure
             }
             return configuredNumber;
         }
-        public static int ReadRequiredInteger(PluginContext plugin, string schemaName)
-        {
-            string configuredValue = ReadRequiredValue(plugin, schemaName);
-
-            if (!int.TryParse(configuredValue, NumberStyles.Integer,
-                CultureInfo.InvariantCulture, out int configuredNumber))
-            {
-                throw CrmExeption.Create(
-                    "CRM006",
-                    "Invalid CRM integer configuration: " + schemaName,
-                    plugin.Context.CorrelationId);
-            }
-            return configuredNumber;
-        }
     }
 }

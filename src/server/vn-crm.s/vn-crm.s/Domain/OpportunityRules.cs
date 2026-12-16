@@ -6,6 +6,12 @@ namespace vn_crm.s.Domain
 {
     internal static class OpportunityRules
     {
+        public static void ValidateBudget(decimal? budget, Guid correlationId)
+        {
+            if (budget < 0m)
+                throw CrmExeption.Create("CRM008", "Opportunity Budget cannot be negative.", correlationId);
+        }
+
         // Opportunity must be Open
         public static void ValidateOpenState(int stateCode, int statusReason, Guid correlationId)
         {

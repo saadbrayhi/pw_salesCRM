@@ -68,6 +68,14 @@ VN.Commands = (function () {
     };
   }
 
+  function isDefinitiveRejection(error) {
+    const code = Number(error?.errorCode) >>> 0;
+    const status = error?.status;
+    return Boolean(error?.crmClientMessage || crmError(error).code ||
+      (code >= 0x80040000 && code <= 0x8004ffff) ||
+      (status >= 400 && status < 500 && status !== 408));
+  }
+
   function requireClean(form) {
     if (form.data.entity.getIsDirty()) {
       throw localError("Save your changes before running this command.");
@@ -93,8 +101,9 @@ VN.Commands = (function () {
       if (crm.code === "CRM021") {
         await alert(title, crm.text + "\nRefresh the record and review the saved values before retrying.");
       } else {
-        await alert(title, error?.crmClientMessage || crm.text ||
-          "Dataverse could not confirm the operation. Refresh and review the saved record before retrying.");
+        const fallback = isDefinitiveRejection(error) ? "Dataverse rejected the operation."
+          : "Dataverse could not confirm the operation. Refresh and review the saved record before retrying.";
+        await alert(title, error?.crmClientMessage || crm.text || fallback);
       }
     } finally {
       if (key) busy.delete(key);
@@ -131,9 +140,13 @@ VN.Commands = (function () {
       getMetadata: () => ({ boundParameter: "entity", operationType: 0, operationName, parameterTypes }),
     };
     const response = await Xrm.WebApi.online.execute(request);
-    const result = await response.json();
-    if (!response.ok) throw new Error(result?.error?.message || "Dataverse rejected the action.");
-    return result;
+    if (response.ok) return response.json();
+
+    const result = await response.json().catch(() => null);
+    const failure = new Error(result?.error?.message || "Dataverse did not return an Action result.");
+    failure.status = response.status;
+    failure.errorCode = result?.error?.code;
+    throw failure;
   }
 
   async function refresh(record, correlationId) {
@@ -146,7 +159,7 @@ VN.Commands = (function () {
         }
       });
     } catch {
-      await alert("Refresh the record", "The command was saved. Reopen the record to see the current values." +
+      await alert("Refresh the record", "Reopen the record to see the latest saved values." +
         (correlationId ? "\nCorrelation ID: " + correlationId : ""));
     }
   }
@@ -210,7 +223,25 @@ VN.Commands = (function () {
         : "Create both a new Account and a new Contact from this Lead.";
       if (!await confirm("Qualify Lead", path + "\nCreate Opportunity \"" + values.opportunityName + "\"?", "Qualify")) return;
 
-      const result = await qualifyOrReadBack(record, request);
+      let result;
+      try {
+        result = await action(record, "vn_QualifyLead", request);
+        if (typeof result?.OpportunityId !== "string" || !result.OpportunityId) {
+          throw new Error("The qualification response did not include an Opportunity.");
+        }
+      } catch (error) {
+        if (isDefinitiveRejection(error)) throw error;
+
+        const opportunityId = await readSavedQualification(record);
+        if (!opportunityId) throw error;
+
+        input.clear();
+        await refresh(record);
+        await alert("Saved qualification found",
+          "The Lead already links to Opportunity " + opportunityId + ". This request's outcome could not be confirmed.");
+        return;
+      }
+
       input.clear();
       await refresh(record, result.CorrelationId);
       await alert("Lead qualified", (result.WasAlreadyQualified ? "Existing Opportunity: " : "Created Opportunity: ") +
@@ -218,21 +249,27 @@ VN.Commands = (function () {
     });
   }
 
-  async function qualifyOrReadBack(record, request) {
+  async function readSavedQualification(record) {
+    const api = Xrm.WebApi.online;
     try {
-      return await action(record, "vn_QualifyLead", request);
-    } catch (error) {
-      let lead;
-      try {
-        lead = await Xrm.WebApi.online.retrieveRecord(LEAD, record.id,
-          "?$select=statuscode,_vn_account_value,_vn_contact_value,_vn_opportunity_value");
-      } catch {
-        throw error;
-      }
-      if (lead.statuscode !== 100000002 || !lead._vn_account_value || !lead._vn_contact_value || !lead._vn_opportunity_value) {
-        throw error;
-      }
-      return { OpportunityId: lead._vn_opportunity_value, WasAlreadyQualified: true };
+      const lead = await api.retrieveRecord(LEAD, record.id,
+        "?$select=statuscode,_vn_account_value,_vn_contact_value,_vn_opportunity_value");
+      if (lead.statuscode !== 100000002) return null;
+
+      const accountId = guid(lead._vn_account_value);
+      const contactId = guid(lead._vn_contact_value);
+      const opportunityId = guid(lead._vn_opportunity_value);
+      const [opportunity] = await Promise.all([
+        api.retrieveRecord(OPPORTUNITY, opportunityId,
+          "?$select=_vn_originatinglead_value,_vn_account_value,_vn_primarycontact_value"),
+        api.retrieveRecord("account", accountId, "?$select=accountid"),
+        api.retrieveRecord("contact", contactId, "?$select=contactid"),
+      ]);
+      return opportunity._vn_originatinglead_value === record.id &&
+        opportunity._vn_account_value === accountId &&
+        opportunity._vn_primarycontact_value === contactId ? opportunityId : null;
+    } catch {
+      return null;
     }
   }
 
@@ -363,17 +400,22 @@ VN.Commands = (function () {
         result = await action(record, "vn_EditOpportunityLine", {
           Operation: "Remove", ExpectedRowVersion: version, LineId: selected.id,
         });
+        if (result?.LineId?.toLowerCase() !== selected.id) {
+          throw new Error("The response did not confirm the selected Line.");
+        }
       } catch (error) {
+        if (isDefinitiveRejection(error)) throw error;
+
         let lineAfter;
         try {
           lineAfter = await readLine(record, selected.id);
         } catch {
           throw error;
         }
-        if (lineAfter) throw error;
-
         await refresh(record);
-        await alert("Line is absent", "The selected Line is no longer on this Opportunity. Review the saved totals before continuing.");
+        await alert("Remove outcome unconfirmed", lineAfter
+          ? "The selected Line is still visible on this Opportunity. Review the saved record before retrying."
+          : "No matching Line is visible on this Opportunity. Review the saved record and totals before retrying.");
         return;
       }
       await refresh(record, result.CorrelationId);

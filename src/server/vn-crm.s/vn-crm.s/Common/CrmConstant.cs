@@ -73,15 +73,6 @@
             public const int Cancelled = 100000005;
         }
 
-        public static class EnvironmentVariables
-        {
-            public const string ApprovalAmount = "vn_ApprovalAmount";
-            public const string ApprovalDiscount = "vn_ApprovalDiscount";
-            public const string MaxDiscount = "vn_MaxDiscount";
-            public const string StaleDays = "vn_StaleDays";
-            public const string EscalationDays = "vn_EscalationDays";
-        }
-
         public static class AccountType
         {
             public const int Prospect = 100000000;
