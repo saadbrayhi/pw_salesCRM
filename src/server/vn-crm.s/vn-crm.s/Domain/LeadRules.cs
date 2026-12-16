@@ -50,8 +50,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
         }
-
-        // Contact information
         public static void ValidateContactability(string email, string phone, Guid correlationId)
         {
             bool hasEmail = !string.IsNullOrWhiteSpace(email);

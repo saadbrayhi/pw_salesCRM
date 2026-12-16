@@ -124,4 +124,8 @@
     <Folder Include="Security\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <PropertyGroup>
+  <SignAssembly>true</SignAssembly>
+  <AssemblyOriginatorKeyFile>vn-crm.s.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
 </Project>

@@ -7,6 +7,7 @@ using vn_crm.s.Domain;
 using vn_crm.s.Infrastructure;
 using vn_crm.s.Security;
 
+
 namespace vn_crm.s.Plugins
 {
     public sealed class SalesGuard : IPlugin
@@ -69,7 +70,7 @@ namespace vn_crm.s.Plugins
             }
             if (ProtectedOperationScope.IsAuthorizedQualificationWrite(context))
                 return;
-                
+
             if (context.MessageName == CrmConstants.Messages.Associate ||
                 context.MessageName == CrmConstants.Messages.Disassociate)
             {
