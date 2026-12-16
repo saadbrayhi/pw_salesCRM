@@ -207,6 +207,9 @@ namespace vn_crm.s.Plugins
                 (target.Contains(Fields.StatusCode) && !status.HasValue))
                 throw Error(context, "CRM015", "The activity state or status reason is invalid.");
 
+            if (!state.HasValue && status == -1)
+                return;
+
             RetrieveAttributeResponse response = (RetrieveAttributeResponse)caller.Execute(new RetrieveAttributeRequest
             {
                 EntityLogicalName = target.LogicalName,
