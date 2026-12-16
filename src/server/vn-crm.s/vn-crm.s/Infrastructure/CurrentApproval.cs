@@ -74,6 +74,43 @@ namespace vn_crm.s.Infrastructure
             return (access.AccessRights & AccessRights.ReadAccess) == AccessRights.ReadAccess;
         }
 
+        public static bool InvalidateForLineChange(PluginContext plugin, Entity opportunity)
+        {
+            EntityReference pointer = opportunity.GetAttributeValue<EntityReference>(Fields.CurrentApproval);
+            if (pointer == null)
+                return false;
+
+            Guid correlationId = plugin.Context.CorrelationId;
+            if (pointer.LogicalName != Tables.ApprovalRequest || pointer.Id == Guid.Empty)
+                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
+
+            // Business users retain Request Read only. Check the saved current Request before using the scoped writer.
+            Entity request = plugin.Service.Retrieve(pointer.LogicalName, pointer.Id,
+                new ColumnSet(Fields.Result, Fields.Opportunity, Fields.OwnerId, Fields.OwningBusinessUnit));
+            if (!Matches(request, Fields.Opportunity, opportunity.ToEntityReference()) ||
+                !Matches(request, Fields.OwnerId, opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId)) ||
+                !Matches(request, Fields.OwningBusinessUnit, opportunity.GetAttributeValue<EntityReference>(Fields.OwningBusinessUnit)))
+                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
+
+            int result = request.GetAttributeValue<OptionSetValue>(Fields.Result)?.Value ?? -1;
+            if (ApprovalRules.ShouldSupersede(result))
+            {
+                Guid writer = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId);
+                Entity update = new Entity(pointer.LogicalName, pointer.Id)
+                {
+                    [Fields.Result] = new OptionSetValue(CrmConstants.ApprovalResult.Superseded)
+                };
+                ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, update, writer);
+            }
+            else if (result != CrmConstants.ApprovalResult.Rejected && result != CrmConstants.ApprovalResult.Cancelled &&
+                result != CrmConstants.ApprovalResult.Superseded)
+            {
+                throw CrmExeption.Create("CRM013", "The current approval result is inconsistent.", correlationId);
+            }
+
+            return true;
+        }
+
         private static bool Matches(Entity record, string field, EntityReference expected)
         {
             EntityReference saved = record.GetAttributeValue<EntityReference>(field);

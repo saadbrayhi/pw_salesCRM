@@ -81,7 +81,8 @@ namespace vn_crm.s.Security
                 !IsRecognizedOpportunityCommand(context, target.Id) ||
                 request.ConcurrencyBehavior != ConcurrencyBehavior.IfRowVersionMatches ||
                 string.IsNullOrWhiteSpace(target.RowVersion) ||
-                context.SharedVariables.Contains(ParentSequenceScopeKey))
+                context.SharedVariables.Contains(ParentSequenceScopeKey) ||
+                context.SharedVariables.Contains(LatchedOpportunityKey))
             {
                 throw CrmExeption.Create(
                     "CRM006",

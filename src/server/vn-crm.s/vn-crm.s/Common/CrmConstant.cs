@@ -173,6 +173,14 @@
             public const string CloseComments = "vn_closecomments";
             public const string LossReason = "vn_lossreason";
             public const string CreatedOn = "createdon";
+            public const string Product = "vn_product";
+            public const string Sku = "vn_sku";
+            public const string UnitPrice = "vn_unitprice";
+            public const string SnapshotName = "vn_snapshotname";
+            public const string SnapshotSku = "vn_snapshotsku";
+            public const string Quantity = "vn_quantity";
+            public const string GrossAmount = "vn_grossamount";
+            public const string DiscountAmount = "vn_discountamount";
             public const string NetAmount = "vn_netamount";
             public const string DiscountPercent = "vn_discountpercent";
             public const string OpportunityLineId = "vn_opportunitylineid";
@@ -218,6 +226,7 @@
         {
             public const string Create = "Create";
             public const string Update = "Update";
+            public const string Delete = "Delete";
             public const string Associate = "Associate";
             public const string Disassociate = "Disassociate";
         }
@@ -251,6 +260,15 @@
             public const string Stage = "Stage";
             public const string StatusReason = "StatusReason";
             public const string CommandSequence = "CommandSequence";
+
+            // EXT12 parameters and response properties
+            public const string Operation = "Operation";
+            public const string LineId = "LineId";
+            public const string ProductId = "ProductId";
+            public const string Quantity = "Quantity";
+            public const string DiscountPercent = "DiscountPercent";
+            public const string Total = "Total";
+            public const string WasAlreadyApplied = "WasAlreadyApplied";
         }
 
         public static class Pipeline

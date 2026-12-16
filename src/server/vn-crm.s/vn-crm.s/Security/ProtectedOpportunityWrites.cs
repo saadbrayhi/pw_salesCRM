@@ -12,11 +12,14 @@ namespace vn_crm.s.Security
         private const string LatchedOpportunityKey = "VN.Internal.LatchedOpportunity";
         private const string OpportunityWriteKey = "VN.Internal.OpportunityWrite";
         private const string OpportunityWriterKey = "VN.Internal.OpportunityWriter";
+        private const string OpportunityMessageKey = "VN.Internal.OpportunityMessage";
+        private const string ChangedLineKey = "VN.Internal.ChangedLine";
 
-        public static void WriteOpportunityChange(PluginContext plugin, Guid parentId, Entity target, Guid writerId)
+        public static void WriteOpportunityChange(PluginContext plugin, Guid parentId, Entity target, Guid writerId,
+            string message = CrmConstants.Messages.Update)
         {
             IPluginExecutionContext root = plugin.Context;
-            bool internalWrite = target.LogicalName == Tables.OpportunityBpf;
+            bool internalWrite = IsInternalWrite(target.LogicalName);
             Guid expectedWriter = internalWrite
                 ? CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId)
                 : root.InitiatingUserId;
@@ -25,22 +28,38 @@ namespace vn_crm.s.Security
                 writerId == Guid.Empty || writerId != expectedWriter ||
                 (internalWrite && writerId == root.InitiatingUserId) ||
                 root.SharedVariables.Contains(OpportunityWriteKey) ||
-                !IsTransitionPayload(root, parentId, target))
+                !IsOpportunityPayload(root, parentId, target, message))
             {
-                throw CrmExeption.Create("CRM006", "Unauthorized Opportunity transition write.", root.CorrelationId);
+                throw CrmExeption.Create("CRM006", "Unauthorized Opportunity command write.", root.CorrelationId);
             }
 
             root.SharedVariables.Add(OpportunityWriteKey, CopyPayload(target));
             root.SharedVariables.Add(OpportunityWriterKey, writerId);
+            root.SharedVariables.Add(OpportunityMessageKey, message);
             try
             {
                 IOrganizationService service = internalWrite
-                    ? plugin.ServiceFactory.CreateOrganizationService(writerId)
+                    ? OpportunityProcessService.GetInternalWriterService(plugin, writerId)
                     : plugin.Service;
-                service.Update(target);
+                switch (message)
+                {
+                    case CrmConstants.Messages.Create:
+                        if (service.Create(target) != target.Id)
+                            throw CrmExeption.Create("CRM010", "The created Line identifier is inconsistent.", root.CorrelationId);
+                        root.SharedVariables.Add(ChangedLineKey, target.Id);
+                        break;
+                    case CrmConstants.Messages.Delete:
+                        service.Delete(target.LogicalName, target.Id);
+                        root.SharedVariables.Add(ChangedLineKey, target.Id);
+                        break;
+                    default:
+                        service.Update(target);
+                        break;
+                }
             }
             finally
             {
+                root.SharedVariables.Remove(OpportunityMessageKey);
                 root.SharedVariables.Remove(OpportunityWriterKey);
                 root.SharedVariables.Remove(OpportunityWriteKey);
             }
@@ -48,7 +67,7 @@ namespace vn_crm.s.Security
 
         public static bool IsAuthorizedOpportunityWrite(IPluginExecutionContext context)
         {
-            if (!IsValidNestedOperation(context) || context.MessageName != CrmConstants.Messages.Update)
+            if (!IsValidNestedOperation(context))
                 return false;
 
             IPluginExecutionContext root = context.ParentContext;
@@ -56,11 +75,19 @@ namespace vn_crm.s.Security
                 !IsLatchedOpportunity(root, parentId) || root.OrganizationId != context.OrganizationId ||
                 !root.SharedVariables.TryGetValue(OpportunityWriterKey, out object writer) ||
                 !(writer is Guid writerId) || writerId != context.UserId ||
+                !root.SharedVariables.TryGetValue(OpportunityMessageKey, out object writeMessage) ||
+                !Equals(context.MessageName, writeMessage) ||
                 !root.SharedVariables.TryGetValue(OpportunityWriteKey, out object payload) || !(payload is Entity expected) ||
-                !context.InputParameters.TryGetValue(CrmConstants.Parameters.Target, out object input) || !(input is Entity target) ||
-                target.LogicalName != context.PrimaryEntityName || target.LogicalName != expected.LogicalName ||
+                !context.InputParameters.TryGetValue(CrmConstants.Parameters.Target, out object input))
+                return false;
+
+            Entity target = context.MessageName == CrmConstants.Messages.Delete && input is EntityReference reference
+                ? new Entity(reference.LogicalName, reference.Id)
+                : input as Entity;
+            if (target == null || target.LogicalName != context.PrimaryEntityName || target.LogicalName != expected.LogicalName ||
                 target.Id != expected.Id || target.Attributes.Count != expected.Attributes.Count ||
-                !IsTransitionPayload(root, parentId, target))
+                !IsOpportunityPayload(root, parentId, target, context.MessageName) ||
+                IsInternalWrite(target.LogicalName) == (writerId == root.InitiatingUserId))
                 return false;
 
             foreach (var attribute in target.Attributes)
@@ -70,15 +97,75 @@ namespace vn_crm.s.Security
                     return false;
             }
 
-            if (target.LogicalName == Tables.OpportunityBpf)
+            if (target.LogicalName == Tables.OpportunityBpf || target.LogicalName == Tables.ApprovalRequest ||
+                context.MessageName == CrmConstants.Messages.Delete)
             {
                 Entity previous = EntitySnapshotHelper.RequirePreImage(context);
-                return writerId != root.InitiatingUserId &&
-                    SameReference(previous.GetAttributeValue<EntityReference>(Fields.BpfOpportunity),
-                        new EntityReference(Tables.Opportunity, parentId));
+                string parentField = target.LogicalName == Tables.OpportunityBpf ? Fields.BpfOpportunity : Fields.Opportunity;
+                if (previous.Id != target.Id ||
+                    !SameReference(previous.GetAttributeValue<EntityReference>(parentField),
+                        new EntityReference(Tables.Opportunity, parentId)))
+                    return false;
+
+                if (target.LogicalName == Tables.ApprovalRequest &&
+                    !Domain.ApprovalRules.ShouldSupersede(previous.GetAttributeValue<OptionSetValue>(Fields.Result)?.Value ?? -1))
+                    return false;
             }
 
-            return writerId == root.InitiatingUserId;
+            return true;
+        }
+
+        private static bool IsInternalWrite(string table)
+        {
+            return table == Tables.OpportunityBpf || table == Tables.ApprovalRequest;
+        }
+
+        private static bool IsOpportunityPayload(IPluginExecutionContext root, Guid parentId, Entity target, string message)
+        {
+            if (root.MessageName == CrmConstants.CustomApis.TransitionOpportunity)
+                return message == CrmConstants.Messages.Update && IsTransitionPayload(root, parentId, target);
+
+            if (root.MessageName != CrmConstants.CustomApis.EditOpportunityLine ||
+                !root.InputParameters.TryGetValue(CrmConstants.Parameters.LineId, out object id) || !(id is Guid lineId) ||
+                lineId == Guid.Empty || target.Id == Guid.Empty)
+                return false;
+
+            string operation = (string)root.InputParameters[CrmConstants.Parameters.Operation];
+            bool changed = root.SharedVariables.TryGetValue(ChangedLineKey, out object changedLine) && Equals(changedLine, lineId);
+            if (target.LogicalName == Tables.OpportunityLine)
+            {
+                if (changed || target.Id != lineId)
+                    return false;
+
+                if (operation == "Remove")
+                    return message == CrmConstants.Messages.Delete && target.Attributes.Count == 0;
+
+                return message == CrmConstants.Messages.Create &&
+                    HasFields(target, Fields.Name, Fields.Opportunity, Fields.Product, Fields.OwnerId, Fields.TransactionCurrencyId,
+                        Fields.SnapshotName, Fields.SnapshotSku, Fields.UnitPrice, Fields.Quantity, Fields.DiscountPercent,
+                        Fields.GrossAmount, Fields.DiscountAmount, Fields.NetAmount) &&
+                    SameReference(target.GetAttributeValue<EntityReference>(Fields.Opportunity),
+                        new EntityReference(Tables.Opportunity, parentId)) &&
+                    root.InputParameters.TryGetValue(CrmConstants.Parameters.ProductId, out object productId) &&
+                    productId is Guid product && SameReference(target.GetAttributeValue<EntityReference>(Fields.Product),
+                        new EntityReference(Tables.Product, product)) &&
+                    Equals(target[Fields.Quantity], root.InputParameters[CrmConstants.Parameters.Quantity]) &&
+                    Equals(target[Fields.DiscountPercent], root.InputParameters[CrmConstants.Parameters.DiscountPercent]);
+            }
+
+            if (!changed || message != CrmConstants.Messages.Update)
+                return false;
+
+            if (target.LogicalName == Tables.ApprovalRequest)
+            {
+                return HasFields(target, Fields.Result) &&
+                    target.GetAttributeValue<OptionSetValue>(Fields.Result)?.Value == CrmConstants.ApprovalResult.Superseded;
+            }
+
+            return target.LogicalName == Tables.Opportunity && target.Id == parentId &&
+                (HasFields(target, Fields.Total, Fields.MaxDiscount, Fields.LastProgressOn) ||
+                 (HasFields(target, Fields.Total, Fields.MaxDiscount, Fields.LastProgressOn, Fields.CurrentApproval) &&
+                  target[Fields.CurrentApproval] == null));
         }
 
         private static bool IsLatchedOpportunity(IPluginExecutionContext root, Guid parentId)
