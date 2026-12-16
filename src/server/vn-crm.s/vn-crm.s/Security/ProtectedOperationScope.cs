@@ -8,7 +8,7 @@ using vn_crm.s.Infrastructure;
 
 namespace vn_crm.s.Security
 {
-    internal static class ProtectedOperationScope
+    internal static partial class ProtectedOperationScope
     {
         private const string ParentSequenceScopeKey = "VN.Internal.OpportunitySequenceUpdate";
         private const string QualificationScopeKey = "VN.Internal.QualificationWrite";
@@ -96,6 +96,7 @@ namespace vn_crm.s.Security
             try
             {
                 plugin.Service.Execute(request);
+                context.SharedVariables.Add(LatchedOpportunityKey, target.Id);
             }
             finally
             {

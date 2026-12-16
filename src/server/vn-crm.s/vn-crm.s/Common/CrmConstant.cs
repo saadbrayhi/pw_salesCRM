@@ -173,6 +173,17 @@
             public const string CloseComments = "vn_closecomments";
             public const string LossReason = "vn_lossreason";
             public const string CreatedOn = "createdon";
+            public const string NetAmount = "vn_netamount";
+            public const string DiscountPercent = "vn_discountpercent";
+            public const string OpportunityLineId = "vn_opportunitylineid";
+            public const string ApprovalRequestId = "vn_approvalrequestid";
+            public const string DealOwner = "vn_dealowner";
+            public const string Approver = "vn_approver";
+            public const string Responder = "vn_responder";
+            public const string Result = "vn_result";
+            public const string SubmittedOn = "vn_submittedon";
+            public const string RespondedOn = "vn_respondedon";
+            public const string SystemUserId = "systemuserid";
 
             // Qualification and Opportunity fields
             public const string PrimaryContact = "vn_primarycontact";

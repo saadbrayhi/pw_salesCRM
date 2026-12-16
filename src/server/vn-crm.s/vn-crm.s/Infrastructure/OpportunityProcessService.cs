@@ -3,6 +3,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Microsoft.Crm.Sdk.Messages;
 using vn_crm.s.Common;
+using vn_crm.s.Domain;
 using vn_crm.s.Security;
 
 namespace vn_crm.s.Infrastructure
@@ -56,7 +57,61 @@ namespace vn_crm.s.Infrastructure
                 plugin, writerService, opportunity.Id, instance.Id, qualifyStage.Id);
         }
 
-        private static IOrganizationService GetInternalWriterService(PluginContext plugin, Guid writerId)
+        public static void AdvanceInstance(PluginContext plugin, Guid opportunityId, int currentStage, int nextStage)
+        {
+            Guid correlationId = plugin.Context.CorrelationId;
+            OpportunityRules.ValidateTransition(currentStage, nextStage, correlationId);
+            Guid writerId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId);
+            IOrganizationService writer = GetInternalWriterService(plugin, writerId);
+
+            EntityCollection instances = RetrieveInstances(writer, opportunityId);
+            if (instances.Entities.Count != 1)
+                throw CrmExeption.Create("CRM006", "The Opportunity must have exactly one process instance.", correlationId);
+
+            Entity instance = instances.Entities[0];
+            RetrieveActivePathResponse response = (RetrieveActivePathResponse)writer.Execute(
+                new RetrieveActivePathRequest { ProcessInstanceId = instance.Id });
+            var stages = response.ProcessStages.Entities;
+            string[] names = { CrmConstants.BusinessProcess.QualifyStageName, "Develop", "Propose", "Close" };
+            if (stages.Count != names.Length)
+                throw CrmExeption.Create("CRM006", "The active Opportunity process path is inconsistent.", correlationId);
+
+            Entity process = RetrieveActiveProcess(plugin, writer);
+            for (int index = 0; index < names.Length; index++)
+            {
+                Entity stage = stages[index];
+                if (stage.GetAttributeValue<string>(CrmConstants.Fields.StageName) != names[index])
+                    throw CrmExeption.Create("CRM006", "The active Opportunity process stage order is inconsistent.", correlationId);
+
+                Entity definition = writer.Retrieve(CrmConstants.Tables.ProcessStage, stage.Id,
+                    new ColumnSet(CrmConstants.Fields.ProcessId));
+                if (definition.GetAttributeValue<EntityReference>(CrmConstants.Fields.ProcessId)?.Id != process.Id)
+                    throw CrmExeption.Create("CRM006", "The instance belongs to a different Opportunity process.", correlationId);
+            }
+
+            int currentIndex = currentStage - CrmConstants.OpportunityStage.Qualify;
+            EntityReference activeStage = instance.GetAttributeValue<EntityReference>(CrmConstants.Fields.ActiveStageId);
+            string[] path = instance.GetAttributeValue<string>(CrmConstants.Fields.TraversedPath)?.Split(',');
+            if (activeStage?.LogicalName != CrmConstants.Tables.ProcessStage || activeStage.Id != stages[currentIndex].Id ||
+                path == null || path.Length != currentIndex + 1)
+                throw CrmExeption.Create("CRM006", "The Opportunity process does not mirror its business stage.", correlationId);
+
+            for (int index = 0; index < path.Length; index++)
+            {
+                if (!Guid.TryParse(path[index], out Guid previousStage) || previousStage != stages[index].Id)
+                    throw CrmExeption.Create("CRM006", "The Opportunity process history is inconsistent.", correlationId);
+            }
+
+            Entity next = stages[currentIndex + 1];
+            Entity update = new Entity(instance.LogicalName, instance.Id)
+            {
+                [CrmConstants.Fields.ActiveStageId] = next.ToEntityReference(),
+                [CrmConstants.Fields.TraversedPath] = string.Join(",", path) + "," + next.Id.ToString("D")
+            };
+            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunityId, update, writerId);
+        }
+
+        internal static IOrganizationService GetInternalWriterService(PluginContext plugin, Guid writerId)
         {
             Guid workerId = CrmConfiguration.ReadRequiredGuid(
                 plugin, CrmConfiguration.AutomationWorkerId);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
@@ -22,6 +23,31 @@ namespace vn_crm.s.Security
             }
             return plugin.ServiceFactory.CreateOrganizationService(readerId);
         }
+        public static IEnumerable<Entity> ReadOpportunityLineAmounts(PluginContext plugin, Guid opportunityId)
+        {
+            IOrganizationService reader = GetIntegrityReadService(plugin);
+            QueryExpression query = new QueryExpression(CrmConstants.Tables.OpportunityLine)
+            {
+                ColumnSet = new ColumnSet(CrmConstants.Fields.NetAmount, CrmConstants.Fields.DiscountPercent,
+                    CrmConstants.Fields.OwnerId, CrmConstants.Fields.OwningBusinessUnit, CrmConstants.Fields.TransactionCurrencyId),
+                PageInfo = new PagingInfo { Count = 5000, PageNumber = 1 }
+            };
+            query.Criteria.AddCondition(CrmConstants.Fields.Opportunity, ConditionOperator.Equal, opportunityId);
+            query.AddOrder(CrmConstants.Fields.OpportunityLineId, OrderType.Ascending);
+
+            EntityCollection page;
+            do
+            {
+                page = reader.RetrieveMultiple(query);
+                foreach (Entity line in page.Entities)
+                    yield return line;
+
+                query.PageInfo.PagingCookie = page.PagingCookie;
+                query.PageInfo.PageNumber++;
+            }
+            while (page.MoreRecords);
+        }
+
         public static bool HasOpenOpportunityForCustomer(PluginContext plugin, EntityReference customer)
         {
             string customerLookup;
