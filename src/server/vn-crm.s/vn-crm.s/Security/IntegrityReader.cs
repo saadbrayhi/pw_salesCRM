@@ -11,7 +11,9 @@ namespace vn_crm.s.Security
         private static IOrganizationService GetIntegrityReadService(PluginContext plugin)
         {
             Guid readerId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.IntegrityReaderId);
-            if (readerId == plugin.Context.InitiatingUserId)
+            if (readerId == plugin.Context.InitiatingUserId ||
+                readerId == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.AutomationWorkerId) ||
+                readerId == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId))
             {
                 throw CrmExeption.Create(
                     "CRM006",

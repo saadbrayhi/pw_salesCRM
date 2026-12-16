@@ -27,6 +27,18 @@ namespace vn_crm.s.Security
             return plugin.ServiceFactory.CreateOrganizationService(initiatingUserId);
         }
 
+        public static void RejectTechnicalSalesCaller(PluginContext plugin)
+        {
+            Guid caller = plugin.Context.InitiatingUserId;
+            if (caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.AutomationWorkerId) ||
+                caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId) ||
+                caller == CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.IntegrityReaderId))
+            {
+                throw CrmExeption.Create("CRM006", "This operation requires an authorized sales user.",
+                    plugin.Context.CorrelationId);
+            }
+        }
+
         public static Entity RetrieveEnabledCaller(PluginContext plugin)
         {
             IOrganizationService callerService = GetInitiatingUserService(plugin);

@@ -46,6 +46,7 @@ namespace vn_crm.s.Domain
         {
             if (!price.HasValue ||
                 price.Value <= 0m ||
+                price.Value > 1000000m ||
                 decimal.Round(price.Value, 4) != price.Value)
             {
                 throw CrmExeption.Create(

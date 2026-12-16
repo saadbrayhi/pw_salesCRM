@@ -19,6 +19,7 @@ namespace vn_crm.s.CustomApi
             IPluginExecutionContext context = plugin.Context;
 
             ValidateExecutionContext(context);
+            CallerAuthorization.RejectTechnicalSalesCaller(plugin);
 
             EntityReference leadReference = QualificationData.ReadBoundLead(context);
 
