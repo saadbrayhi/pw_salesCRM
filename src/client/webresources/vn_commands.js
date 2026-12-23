@@ -6,25 +6,15 @@ VN.Commands = (function () {
   const LEAD = "vn_lead";
   const OPPORTUNITY = "vn_opportunity";
   const LINE = "vn_opportunityline";
-  const DIALOG = "vn_/m3-command-input.html";
+  const DIALOG = "vn_vn_m3_command_input";
+  const CLOSE_STAGE = 100000003;
+  const NEXT_STAGE = new Map([
+    [100000000, 100000001],
+    [100000001, 100000002],
+    [100000002, CLOSE_STAGE],
+  ]);
   const busy = new Set();
   const drafts = new Map();
-  const types = {
-    ExpectedRowVersion: "String",
-    OpportunityName: "String",
-    ExpectedCloseDate: "DateTimeOffset",
-    ExistingAccountId: "Guid",
-    ExistingContactId: "Guid",
-    Command: "String",
-    Comments: "String",
-    ActualCloseDate: "DateTimeOffset",
-    LossReason: "Int32",
-    Operation: "String",
-    LineId: "Guid",
-    ProductId: "Guid",
-    Quantity: "Decimal",
-    DiscountPercent: "Decimal",
-  };
 
   function localError(message) {
     const error = new Error(message);
@@ -122,27 +112,38 @@ VN.Commands = (function () {
         throw localError("The saved stage or status has changed. Refresh the form before continuing.");
       }
     }
-    return current["@odata.etag"];
+    return { rowVersion: current["@odata.etag"], stage: current.vn_stage };
   }
 
   async function action(record, operationName, values) {
     requireClean(record.form);
-    const parameterTypes = {
-      entity: { typeName: "mscrm." + record.table, structuralProperty: 5 },
-    };
-    for (const parameter of Object.keys(values)) {
-      parameterTypes[parameter] = { typeName: "Edm." + types[parameter], structuralProperty: 1 };
+    const entitySet = {
+      [LEAD]: "vn_leads",
+      [OPPORTUNITY]: "vn_opportunities",
+    }[record.table];
+    if (!entitySet) {
+      throw localError("Unsupported action table.");
     }
 
-    const request = {
-      entity: { entityType: record.table, id: record.id },
-      ...values,
-      getMetadata: () => ({ boundParameter: "entity", operationType: 0, operationName, parameterTypes }),
-    };
-    const response = await Xrm.WebApi.online.execute(request);
-    if (response.ok) return response.json();
+    const url = Xrm.Utility.getGlobalContext().getClientUrl() + "/api/data/v9.2/" +
+      entitySet + "(" + record.id + ")/Microsoft.Dynamics.CRM." + operationName;
+    const response = await fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json; charset=utf-8",
+        "OData-Version": "4.0",
+        "OData-MaxVersion": "4.0",
+      },
+      body: JSON.stringify(values),
+    });
 
     const result = await response.json().catch(() => null);
+    if (response.ok) {
+      return result;
+    }
+
     const failure = new Error(result?.error?.message || "Dataverse did not return an Action result.");
     failure.status = response.status;
     failure.errorCode = result?.error?.code;
@@ -199,7 +200,7 @@ VN.Commands = (function () {
 
   function qualify(form) {
     return run(form, LEAD, "Qualify Lead", async (record) => {
-      const version = await snapshot(record);
+      const { rowVersion: version } = await snapshot(record);
       const input = await collect(record, "Qualify", "Qualify Lead");
       if (!input) return;
       const values = input.values;
@@ -275,7 +276,14 @@ VN.Commands = (function () {
 
   function transition(form, command) {
     return run(form, OPPORTUNITY, command + " Opportunity", async (record) => {
-      const request = { Command: command, ExpectedRowVersion: await snapshot(record) };
+      const saved = await snapshot(record);
+      const request = { Command: command, ExpectedRowVersion: saved.rowVersion };
+      if (command === "Advance") {
+        const nextStage = NEXT_STAGE.get(saved.stage);
+        if (saved.stage === CLOSE_STAGE) throw localError("No further stage advancement is allowed.");
+        if (nextStage === undefined) throw localError("The saved Opportunity stage could not be read. Refresh before continuing.");
+        request.TargetStage = nextStage;
+      }
       let input;
       if (command !== "Advance") {
         const options = command === "Lost" ? form.getAttribute("vn_lossreason")?.getOptions() : undefined;
@@ -318,7 +326,7 @@ VN.Commands = (function () {
 
   function addLine(form) {
     return run(form, OPPORTUNITY, "Add Line", async (record) => {
-      const version = await snapshot(record);
+      const { rowVersion: version } = await snapshot(record);
       const storageKey = pendingLineKey(record);
       const pending = JSON.parse(sessionStorage.getItem(storageKey));
       let values = pending;
@@ -384,7 +392,7 @@ VN.Commands = (function () {
 
   function removeLine(form, selectedIds) {
     return run(form, OPPORTUNITY, "Remove Line", async (record) => {
-      const version = await snapshot(record);
+      const { rowVersion: version } = await snapshot(record);
       if (selectedIds?.length > 1) throw localError("Select one Line to remove.");
       const selected = Array.isArray(selectedIds) && selectedIds.length
         ? { id: guid(selectedIds[0]) }
