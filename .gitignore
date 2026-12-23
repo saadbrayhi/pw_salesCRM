@@ -37,3 +37,13 @@ Thumbs.db
 
 # Signing keys
 *.snk
+
+# Personal learning notes
+ReadMeForMe.md
+VNEXT Internship 2026 CRM BRD SR.pdf
+VNEXT Internship 2026 Curriculum and Roadmap.pdf
+
+
+# Personal Codex skills
+.agents/skills/
+.AGENTS

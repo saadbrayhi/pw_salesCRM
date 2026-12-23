@@ -30,6 +30,11 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' And '$(EnableExt10DevGuidCompatibility)' == 'true' ">
+    <DefineConstants>$(DefineConstants);EXT10_DEV_EMPTY_GUID_COMPATIBILITY;EXT11_DEV_BPF_DIAGNOSTICS</DefineConstants>
+    <OutputPath>bin\Release\DevQualificationCompatibility\</OutputPath>
+    <IntermediateOutputPath>obj\Release\DevQualificationCompatibility\</IntermediateOutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=8.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Bcl.AsyncInterfaces.8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
@@ -92,6 +97,36 @@
     <Compile Include="Common\CrmExeption.cs" />
     <Compile Include="Common\CrmConstant.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Infrastructure\PluginContext.cs" />
+    <Compile Include="Domain\ProductRules.cs" />
+    <Compile Include="Domain\CustomerRules.cs" />
+    <Compile Include="Domain\LeadRules.cs" />
+    <Compile Include="Domain\OpportunityRules.cs" />
+    <Compile Include="Domain\PricingService.cs" />
+    <Compile Include="Domain\ApprovalRules.cs" />
+    <Compile Include="Domain\RiskRules.cs" />
+    <Compile Include="Infrastructure\TransactionCoordinator.cs" />
+    <Compile Include="Security\ProtectedOperationScope.cs" />
+    <Compile Include="Security\NativeQualificationScope.cs" />
+    <Compile Include="Security\NativeTransitionScope.cs" />
+    <Compile Include="Security\NativeLineScope.cs" />
+    <Compile Include="Security\CallerAuthorization.cs" />
+    <Compile Include="Infrastructure\CrmConfiguration.cs" />
+    <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />
+    <Compile Include="Plugins\MasterDataValidation.cs" />
+    <Compile Include="Security\IntegrityReader.cs" />
+    <Compile Include="Plugins\SalesGuard.cs" />
+    <Compile Include="Plugins\NativeActivityGuard.cs" />
+    <Compile Include="Custom-Api\QualificationData.cs" />
+    <Compile Include="Custom-Api\QualifyLead.cs" />
+    <Compile Include="Infrastructure\OpportunityProcessService.cs" />
+    <Compile Include="Custom-Api\TransitionData.cs" />
+    <Compile Include="Custom-Api\TransitionOpportunity.cs" />
+    <Compile Include="Custom-Api\EditOpportunityLine.cs" />
+    <Compile Include="Infrastructure\OpportunityCommand.cs" />
+    <Compile Include="Infrastructure\OpportunityLineTotals.cs" />
+    <Compile Include="Infrastructure\CurrentApproval.cs" />
+    <Compile Include="Security\ProtectedOpportunityWrites.cs" />
   </ItemGroup>
   <ItemGroup>
     <None Include="app.config" />
@@ -105,4 +140,8 @@
     <Folder Include="Security\" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+  <PropertyGroup>
+  <SignAssembly>true</SignAssembly>
+  <AssemblyOriginatorKeyFile>vn-crm.s.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
 </Project>

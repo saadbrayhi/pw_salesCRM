@@ -1,45 +1,34 @@
 # Client web resources
 
-## `vn_commands.js`
+## Existing JavaScript resource
 
-This JavaScript web resource defines the global `VN.Commands` namespace for
-model-driven Power Apps command-bar actions. The functions currently included
-are:
+Update the existing Dataverse resource named `cr39e_vn_commands` with `vn_commands.js`.
+The six M3 handlers call EXT10, EXT11 and EXT12 as the signed-in user.
 
-| Function | Intended action | Current behavior |
-| --- | --- | --- |
-| `VN.Commands.qualify` | Qualify a lead | Shows an unavailable message; planned for M3 |
-| `VN.Commands.advance` | Advance an opportunity | Shows an unavailable message; planned for M3 |
-| `VN.Commands.won` | Mark an opportunity won | Shows an unavailable message; planned for M3 |
-| `VN.Commands.lost` | Mark an opportunity lost | Shows an unavailable message; planned for M3 |
-| `VN.Commands.addLine` | Add an opportunity line | Shows an unavailable message; planned for M3 |
-| `VN.Commands.removeLine` | Remove an opportunity line | Shows an unavailable message; planned for M3 |
-| `VN.Commands.submitApproval` | Submit an approval | Shows an unavailable message; planned for M5 |
-| `VN.Commands.cancelApproval` | Cancel an approval | Shows an unavailable message; planned for M5 |
+| Handler | Form context |
+| --- | --- |
+| `VN.Commands.qualify` | Lead main form, pass PrimaryControl |
+| `VN.Commands.advance`, `VN.Commands.won`, `VN.Commands.lost` | Opportunity main form, pass PrimaryControl |
+| `VN.Commands.addLine` | Opportunity main form, pass PrimaryControl |
+| `VN.Commands.removeLine` | Opportunity form, pass PrimaryControl. A subgrid binding can also pass SelectedControlSelectedItemIds. |
+| `VN.Commands.submitApproval`, `VN.Commands.cancelApproval` | Unavailable until M5 |
 
-Each handler delegates to `VN.Commands.unavailable`, which displays a native
-Power Apps alert using `Xrm.Navigation.openAlertDialog`. The current functions
-do not read or update Dataverse records, and receiving `primaryControl` does
-not yet imply that it is used.
+SolCSales 1.0.0.17 includes Advance, Won, Lost, Add Line and Remove Line.
+Verify the Lead form Qualify binding in the target app and add it if missing. Set Lost to pass
+PrimaryControl and correct the case of the existing Cancel Approval handler.
+Keep Loss Reason on the Opportunity form so Lost gets its choice labels from
+Dataverse. Keep the native Opportunity Save available for readiness fields.
 
-## Adding it to a solution
+## Input web resource
 
-Add `vn_commands.js` as a JavaScript web resource in the development solution,
-then configure command-bar actions to use the matching function name (for
-example, `VN.Commands.qualify`). Configure the action to pass the primary
-control/context when needed by the eventual handler. Export and review solution
-changes according to [`solutions/README.md`](../../../solutions/README.md).
+Reuse the exported `vn_vn_m3_command_input` HTML web resource. Its source is
+`vn_m3_command_input.html`. The command resource opens it through `navigateTo`. Users
+apply the inputs, close the modal, then confirm the command. The form opens
+native lookup dialogs for authorized Accounts, Contacts, Products and Lines.
+The modal uses per-dialog browser session storage to return inputs and the
+form command clears them when the dialog closes. The same browser session
+keeps an uncertain Add's Line GUID until readback or a confirmed retry.
 
-Check JavaScript syntax locally with:
-
-```bash
-node --check src/client/webresources/vn_commands.js
-```
-
-## Implementation and security notes
-
-The command handlers are client-side entry points, not a security boundary.
-Future behavior should call server-side Custom APIs or plug-ins that validate
-authorization, record state, and business rules. Do not rely on hidden buttons
-or client-side checks to protect Dataverse operations. No such server-side
-handlers are implemented yet.
+Run `node --check src/client/webresources/vn_commands.js` and
+`node --test src/client/webresources/vn_commands.test.js` for local validation. See the [M3 technical review](../../../docs/m3-technical-review.md)
+for the registration, deployment and runtime test checklist.
