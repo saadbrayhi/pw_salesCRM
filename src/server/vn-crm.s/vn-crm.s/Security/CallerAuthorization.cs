@@ -14,9 +14,12 @@ namespace vn_crm.s.Security
     {
         public static IOrganizationService GetInitiatingUserService(PluginContext plugin)
         {
-            Guid initiatingUserId = plugin.Context.InitiatingUserId;
+            return GetSalesCallerService(plugin, plugin.Context.InitiatingUserId);
+        }
 
-            if (initiatingUserId == Guid.Empty)
+        internal static IOrganizationService GetSalesCallerService(PluginContext plugin, Guid salesCallerId)
+        {
+            if (salesCallerId == Guid.Empty)
             {
                 throw CrmExeption.Create(
                     "CRM006",
@@ -24,7 +27,7 @@ namespace vn_crm.s.Security
                     plugin.Context.CorrelationId);
             }
 
-            return plugin.ServiceFactory.CreateOrganizationService(initiatingUserId);
+            return plugin.ServiceFactory.CreateOrganizationService(salesCallerId);
         }
 
         public static void RejectTechnicalSalesCaller(PluginContext plugin, bool includeExecutionUser = false)
@@ -32,26 +35,37 @@ namespace vn_crm.s.Security
             IPluginExecutionContext context = plugin.Context;
             Guid initiatingUser = context.InitiatingUserId;
             Guid executionUser = includeExecutionUser ? context.UserId : initiatingUser;
+            RejectTechnicalSalesCaller(plugin, initiatingUser, executionUser);
+        }
 
-            if (initiatingUser == Guid.Empty || executionUser == Guid.Empty)
+        internal static void RejectTechnicalSalesCaller(PluginContext plugin, Guid salesCallerId)
+        {
+            RejectTechnicalSalesCaller(plugin, salesCallerId, salesCallerId);
+        }
+
+        private static void RejectTechnicalSalesCaller(PluginContext plugin, Guid salesCallerId, Guid executionUser)
+        {
+            IPluginExecutionContext context = plugin.Context;
+            if (salesCallerId == Guid.Empty || executionUser == Guid.Empty)
                 throw CrmExeption.Create("CRM006", "The sales caller could not be identified.", context.CorrelationId);
 
             foreach (string schemaName in new[] { CrmConfiguration.AutomationWorkerId, CrmConfiguration.InternalWriterId,
                 CrmConfiguration.IntegrityReaderId })
             {
                 Guid technicalUser = CrmConfiguration.ReadRequiredGuid(plugin, schemaName);
-                if (technicalUser == initiatingUser || technicalUser == executionUser)
+                if (technicalUser == salesCallerId || technicalUser == executionUser)
                     throw CrmExeption.Create("CRM006", "This operation requires an authorized sales user.", context.CorrelationId);
             }
         }
 
-        public static Entity RetrieveEnabledCaller(PluginContext plugin)
+        public static Entity RetrieveEnabledCaller(PluginContext plugin, Guid? salesCallerId = null)
         {
-            IOrganizationService callerService = GetInitiatingUserService(plugin);
+            Guid callerId = salesCallerId ?? plugin.Context.InitiatingUserId;
+            IOrganizationService callerService = GetSalesCallerService(plugin, callerId);
 
             Entity caller = callerService.Retrieve(
                 CrmConstants.Tables.SystemUser,
-                plugin.Context.InitiatingUserId,
+                callerId,
                 new ColumnSet("isdisabled", "businessunitid"));
 
             if (!caller.Contains("isdisabled") || caller.GetAttributeValue<bool>("isdisabled"))
@@ -73,15 +87,15 @@ namespace vn_crm.s.Security
             return caller;
         }
 
-        public static void RequireRecordAccess(PluginContext plugin, EntityReference record, AccessRights requiredRights)
+        public static void RequireRecordAccess(PluginContext plugin, EntityReference record, AccessRights requiredRights,
+            Guid? salesCallerId = null)
         {
-            IOrganizationService callerService = GetInitiatingUserService(plugin);
+            Guid callerId = salesCallerId ?? plugin.Context.InitiatingUserId;
+            IOrganizationService callerService = GetSalesCallerService(plugin, callerId);
 
             RetrievePrincipalAccessRequest request = new RetrievePrincipalAccessRequest
             {
-                Principal = new EntityReference( // The initiating user we want to inspect 
-                    CrmConstants.Tables.SystemUser,
-                    plugin.Context.InitiatingUserId),
+                Principal = new EntityReference(CrmConstants.Tables.SystemUser, callerId),
                 Target = record
             };
 
@@ -99,7 +113,13 @@ namespace vn_crm.s.Security
         }
         public static void RequireTablePrivileges(PluginContext plugin, string tableName, params PrivilegeType[] requiredPrivileges)
         {
-            IOrganizationService callerService = GetInitiatingUserService(plugin);
+            RequireTablePrivileges(plugin, plugin.Context.InitiatingUserId, tableName, requiredPrivileges);
+        }
+
+        internal static void RequireTablePrivileges(PluginContext plugin, Guid salesCallerId, string tableName,
+            params PrivilegeType[] requiredPrivileges)
+        {
+            IOrganizationService callerService = GetSalesCallerService(plugin, salesCallerId);
 
             RetrieveEntityRequest metadataRequest = new RetrieveEntityRequest
             {
@@ -116,7 +136,7 @@ namespace vn_crm.s.Security
 
             RetrieveUserPrivilegesRequest userRequest = new RetrieveUserPrivilegesRequest
             {
-                UserId = plugin.Context.InitiatingUserId
+                UserId = salesCallerId
             };
 
             RetrieveUserPrivilegesResponse userResponse =
@@ -139,6 +159,34 @@ namespace vn_crm.s.Security
             }
         }
 
+        internal static void RequireOrganizationPrivileges(PluginContext plugin, IOrganizationService callerService,
+            Guid salesCallerId, string tableName, params PrivilegeType[] requiredPrivileges)
+        {
+            var metadata = (RetrieveEntityResponse)callerService.Execute(new RetrieveEntityRequest
+            {
+                LogicalName = tableName,
+                EntityFilters = EntityFilters.Entity | EntityFilters.Privileges,
+                RetrieveAsIfPublished = false
+            });
+            if (metadata.EntityMetadata?.OwnershipType != OwnershipTypes.OrganizationOwned)
+                throw CrmExeption.Create("CRM006", "The expected organization-owned table is unavailable.", plugin.Context.CorrelationId);
+
+            foreach (PrivilegeType requiredPrivilege in requiredPrivileges)
+            {
+                SecurityPrivilegeMetadata privilege = metadata.EntityMetadata.Privileges?.FirstOrDefault(
+                    item => item.PrivilegeType == requiredPrivilege);
+                if (privilege == null || privilege.PrivilegeId == Guid.Empty)
+                    throw CrmExeption.Create("CRM006", "The required table privilege is unavailable.", plugin.Context.CorrelationId);
+
+                var effective = (RetrieveUserPrivilegeByPrivilegeIdResponse)callerService.Execute(
+                    new RetrieveUserPrivilegeByPrivilegeIdRequest { UserId = salesCallerId, PrivilegeId = privilege.PrivilegeId });
+                if (effective.RolePrivileges == null || !effective.RolePrivileges.Any(
+                    item => item.PrivilegeId == privilege.PrivilegeId && item.Depth == PrivilegeDepth.Global))
+                    throw CrmExeption.Create("CRM006", "The caller does not have organization-level " +
+                        requiredPrivilege + " on " + tableName + ".", plugin.Context.CorrelationId);
+            }
+        }
+
         public static bool HasDirectRole(PluginContext plugin, Guid configuredRootRoleId)
         {
             return HasDirectRole(
@@ -147,12 +195,13 @@ namespace vn_crm.s.Security
                 configuredRootRoleId);
         }
 
-        public static bool HasDirectRole(PluginContext plugin, Guid userId, Guid configuredRootRoleId)
+        public static bool HasDirectRole(PluginContext plugin, Guid userId, Guid configuredRootRoleId,
+            IOrganizationService callerService = null)
         {
             if (configuredRootRoleId == Guid.Empty || userId == Guid.Empty)
                 return false;
 
-            IOrganizationService callerService = GetInitiatingUserService(plugin);
+            callerService = callerService ?? GetInitiatingUserService(plugin);
 
             QueryExpression query = new QueryExpression("role")
             {
@@ -183,9 +232,11 @@ namespace vn_crm.s.Security
         public static void RequireSalesRecordScope(
             PluginContext plugin, Entity record,
             Guid salesRepRoleId, Guid salesManagerRoleId,
-            Guid salesAdministratorRoleId) 
+            Guid salesAdministratorRoleId, Guid? salesCallerId = null)
         {
-            Entity caller = RetrieveEnabledCaller(plugin);
+            Guid callerId = salesCallerId ?? plugin.Context.InitiatingUserId;
+            Entity caller = RetrieveEnabledCaller(plugin, callerId);
+            IOrganizationService callerService = GetSalesCallerService(plugin, callerId);
 
             EntityReference callerBusinessUnit =
                 caller.GetAttributeValue<EntityReference>("businessunitid");
@@ -205,19 +256,19 @@ namespace vn_crm.s.Security
                     plugin.Context.CorrelationId);
             }
 
-            if (HasDirectRole(plugin, salesAdministratorRoleId))
+            if (HasDirectRole(plugin, callerId, salesAdministratorRoleId, callerService))
             {
                 return;
             }
 
-            if (HasDirectRole(plugin, salesManagerRoleId) &&
+            if (HasDirectRole(plugin, callerId, salesManagerRoleId, callerService) &&
                 callerBusinessUnit.Id == recordBusinessUnit.Id)
             {
                 return;
             }
 
-            if (HasDirectRole(plugin, salesRepRoleId) &&
-                recordOwner.Id == plugin.Context.InitiatingUserId &&
+            if (HasDirectRole(plugin, callerId, salesRepRoleId, callerService) &&
+                recordOwner.Id == callerId &&
                 callerBusinessUnit.Id == recordBusinessUnit.Id)
             {
                 return;

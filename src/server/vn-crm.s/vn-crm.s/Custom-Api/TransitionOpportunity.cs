@@ -19,7 +19,7 @@ namespace vn_crm.s.CustomApi
             try
             {
                 OpportunityCommand.RequireRoot(context, CrmConstants.CustomApis.TransitionOpportunity);
-                ExecuteTransition(plugin, TransitionData.Read(context));
+                ExecuteTransition(plugin, TransitionData.Read(context, plugin.Tracing));
             }
             catch (Exception error)
             {
@@ -28,30 +28,46 @@ namespace vn_crm.s.CustomApi
             }
         }
 
+        internal static readonly string[] ValidationFields =
+        {
+            Fields.Stage, Fields.Account, Fields.PrimaryContact, Fields.Need, Fields.DecisionMaker, Fields.NextStep,
+            Fields.ProposalSummary, Fields.ExpectedCloseDate, Fields.Total, Fields.MaxDiscount, Fields.CreatedOn,
+            Fields.CommandSequence, "modifiedby", Fields.Probability, Fields.StageEnteredOn, Fields.LastProgressOn
+        };
+
         private static void ExecuteTransition(PluginContext plugin, TransitionData data)
         {
             IPluginExecutionContext context = plugin.Context;
-            Entity opportunity = OpportunityCommand.RetrieveOpen(plugin, data.Opportunity,
-                Fields.Stage, Fields.Account, Fields.PrimaryContact, Fields.Need, Fields.DecisionMaker, Fields.NextStep,
-                Fields.ProposalSummary, Fields.ExpectedCloseDate, Fields.Total, Fields.MaxDiscount, Fields.CreatedOn);
+            Entity opportunity = OpportunityCommand.RetrieveOpen(plugin, data.Opportunity, ValidationFields);
+            TransactionCoordinator.ValidateRowVersion(opportunity, data.ExpectedRowVersion, context.CorrelationId);
 
-            int currentStage = opportunity.GetAttributeValue<OptionSetValue>(Fields.Stage)?.Value ?? -1;
-            OpportunityRules.GetProbability(currentStage, context.CorrelationId);
+            int currentStage = ReadStage(opportunity, context.CorrelationId);
+            plugin.Tracing.Trace("EXT11 {0} dispatching conditional Opportunity sequence update. CorrelationId: {1}",
+                data.Command, context.CorrelationId);
             int sequence = TransactionCoordinator.CompareAndBump(plugin, opportunity.Id, data.ExpectedRowVersion);
-            DateTime utcNow = DateTime.UtcNow;
+            DateTime now = DateTime.UtcNow;
+            DateTime earliestProgress = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
+
             int stage = currentStage;
             int status = CrmConstants.OpportunityStatus.Open;
-
+            Entity commercial;
             if (data.Command == "Advance")
             {
-                stage = data.TargetStage ?? OpportunityRules.GetNextStage(currentStage, context.CorrelationId);
-                Advance(plugin, opportunity, currentStage, stage, utcNow);
+                commercial = BuildAdvanceUpdate(plugin, data, opportunity);
+                stage = commercial.GetAttributeValue<OptionSetValue>(Fields.Stage).Value;
+                ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, commercial, context.InitiatingUserId);
+                OpportunityProcessService.AdvanceInstance(plugin, opportunity.Id, currentStage, stage);
             }
             else
             {
-                status = Close(plugin, data, opportunity, currentStage, utcNow);
+                commercial = BuildCloseUpdate(plugin, data, opportunity);
+                Entity outcome = BuildOutcome(data);
+                status = outcome.GetAttributeValue<OptionSetValue>(Fields.StatusCode).Value;
+                ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, commercial, context.InitiatingUserId);
+                ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, outcome, context.InitiatingUserId);
             }
 
+            ProtectedOperationScope.VerifyTransitionResult(plugin, data, commercial, stage, status, sequence, earliestProgress);
             context.OutputParameters[Parameters.Stage] = stage;
             context.OutputParameters[Parameters.StatusReason] = status;
             context.OutputParameters[Parameters.CommandSequence] = sequence;
@@ -92,10 +108,18 @@ namespace vn_crm.s.CustomApi
                 parentAccount.LogicalName == CrmConstants.Tables.Account &&
                 parentAccount.Id == accountRef.Id;
         }
-        private static void Advance(PluginContext plugin, Entity opportunity, int currentStage, int targetStage, DateTime utcNow)
+        internal static int ReadStage(Entity opportunity, Guid correlationId)
+        {
+            int stage = opportunity.GetAttributeValue<OptionSetValue>(Fields.Stage)?.Value ?? -1;
+            OpportunityRules.GetProbability(stage, correlationId);
+            return stage;
+        }
+
+        internal static Entity BuildAdvanceUpdate(PluginContext plugin, TransitionData data, Entity opportunity)
         {
             Guid correlationId = plugin.Context.CorrelationId;
-            OpportunityRules.ValidateTransition(currentStage, targetStage, correlationId);
+            int currentStage = ReadStage(opportunity, correlationId);
+            int targetStage = data.ResolveAdvanceStage(currentStage, correlationId, plugin.Tracing);
 
             bool hasActiveCustomer = HasActiveMatchingCustomer(plugin.Service, opportunity);
             bool requiresLines = targetStage == CrmConstants.OpportunityStage.Propose || targetStage == CrmConstants.OpportunityStage.Close;
@@ -111,21 +135,18 @@ namespace vn_crm.s.CustomApi
                 opportunity.GetAttributeValue<string>(Fields.ProposalSummary),
                 opportunity.GetAttributeValue<DateTime?>(Fields.ExpectedCloseDate), correlationId);
 
-            Entity update = new Entity(opportunity.LogicalName, opportunity.Id)
+            return new Entity(opportunity.LogicalName, opportunity.Id)
             {
                 [Fields.Stage] = new OptionSetValue(targetStage),
-                [Fields.Probability] = OpportunityRules.GetProbability(targetStage, correlationId),
-                [Fields.StageEnteredOn] = utcNow,
-                [Fields.LastProgressOn] = utcNow
+                [Fields.Probability] = OpportunityRules.GetProbability(targetStage, correlationId)
             };
-
-            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, update, plugin.Context.InitiatingUserId);
-            OpportunityProcessService.AdvanceInstance(plugin, opportunity.Id, currentStage, targetStage);
         }
 
-        private static int Close(PluginContext plugin, TransitionData data, Entity opportunity, int currentStage, DateTime utcNow)
+        internal static Entity BuildCloseUpdate(PluginContext plugin, TransitionData data, Entity opportunity)
         {
             Guid correlationId = plugin.Context.CorrelationId;
+            int currentStage = ReadStage(opportunity, correlationId);
+            DateTime utcNow = DateTime.UtcNow;
             DateTime? createdOn = opportunity.GetAttributeValue<DateTime?>(Fields.CreatedOn);
             if (!createdOn.HasValue)
                 throw CrmExeption.Create("CRM014", "Opportunity Created On is unavailable.", correlationId);
@@ -158,24 +179,22 @@ namespace vn_crm.s.CustomApi
                 [Fields.Probability] = won ? 100 : 0,
                 [Fields.ClosedAmount] = new Money(closedAmount),
                 [Fields.ActualCloseDate] = data.ActualCloseDate.Value,
-                [Fields.CloseComments] = data.Comments,
-                [Fields.LastProgressOn] = utcNow
+                [Fields.CloseComments] = data.Comments
             };
             if (!won)
                 close[Fields.LossReason] = new OptionSetValue(data.LossReason.Value);
 
-            int status = won ? CrmConstants.OpportunityStatus.Won : CrmConstants.OpportunityStatus.Lost;
-            Entity outcome = new Entity(opportunity.LogicalName, opportunity.Id)
+            return close;
+        }
+
+        internal static Entity BuildOutcome(TransitionData data)
+        {
+            return new Entity(data.Opportunity.LogicalName, data.Opportunity.Id)
             {
                 [Fields.StateCode] = new OptionSetValue(CrmConstants.RecordState.Inactive),
-                [Fields.StatusCode] = new OptionSetValue(status)
+                [Fields.StatusCode] = new OptionSetValue(data.Command == "Won"
+                    ? CrmConstants.OpportunityStatus.Won : CrmConstants.OpportunityStatus.Lost)
             };
-
-            // Dataverse dispatches state/status changes separately from ordinary attributes.
-            Guid caller = plugin.Context.InitiatingUserId;
-            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, close, caller);
-            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, outcome, caller);
-            return status;
         }
 
         private static PricingService.OpportunityAmounts ReadConsistentAmounts(PluginContext plugin, Entity opportunity,

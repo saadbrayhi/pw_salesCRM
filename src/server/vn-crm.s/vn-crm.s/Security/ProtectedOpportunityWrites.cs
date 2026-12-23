@@ -1,4 +1,7 @@
 using System;
+#if EXT11_DEV_BPF_DIAGNOSTICS
+using System.ServiceModel;
+#endif
 using Microsoft.Xrm.Sdk;
 using vn_crm.s.Common;
 using vn_crm.s.Infrastructure;
@@ -10,9 +13,6 @@ namespace vn_crm.s.Security
     internal static partial class ProtectedOperationScope
     {
         private const string LatchedOpportunityKey = "VN.Internal.LatchedOpportunity";
-        private const string OpportunityWriteKey = "VN.Internal.OpportunityWrite";
-        private const string OpportunityWriterKey = "VN.Internal.OpportunityWriter";
-        private const string OpportunityMessageKey = "VN.Internal.OpportunityMessage";
         private const string ChangedLineKey = "VN.Internal.ChangedLine";
 
         public static void WriteOpportunityChange(PluginContext plugin, Guid parentId, Entity target, Guid writerId,
@@ -27,93 +27,79 @@ namespace vn_crm.s.Security
             if (!IsLatchedOpportunity(root, parentId) ||
                 writerId == Guid.Empty || writerId != expectedWriter ||
                 (internalWrite && writerId == root.InitiatingUserId) ||
-                root.SharedVariables.Contains(OpportunityWriteKey) ||
                 !IsOpportunityPayload(root, parentId, target, message))
             {
                 throw CrmExeption.Create("CRM006", "Unauthorized Opportunity command write.", root.CorrelationId);
             }
 
-            root.SharedVariables.Add(OpportunityWriteKey, CopyPayload(target));
-            root.SharedVariables.Add(OpportunityWriterKey, writerId);
-            root.SharedVariables.Add(OpportunityMessageKey, message);
-            try
+            if (root.MessageName == CrmConstants.CustomApis.TransitionOpportunity)
             {
+                TraceTransitionDispatchContext(plugin.Tracing, "issuing API", root);
+                plugin.Tracing.Trace("EXT11 dispatching {0} {1}. Fields={2}; correlation={3}.",
+                    message, target.LogicalName, DescribeFields(target), root.CorrelationId);
                 IOrganizationService service = internalWrite
                     ? OpportunityProcessService.GetInternalWriterService(plugin, writerId)
-                    : plugin.Service;
-                switch (message)
+                    : CallerAuthorization.GetInitiatingUserService(plugin);
+#if EXT11_DEV_BPF_DIAGNOSTICS
+                if (target.LogicalName == Tables.OpportunityBpf)
                 {
-                    case CrmConstants.Messages.Create:
-                        if (service.Create(target) != target.Id)
-                            throw CrmExeption.Create("CRM010", "The created Line identifier is inconsistent.", root.CorrelationId);
-                        root.SharedVariables.Add(ChangedLineKey, target.Id);
-                        break;
-                    case CrmConstants.Messages.Delete:
-                        service.Delete(target.LogicalName, target.Id);
-                        root.SharedVariables.Add(ChangedLineKey, target.Id);
-                        break;
-                    default:
-                        service.Update(target);
-                        break;
+                    DispatchTransitionBpfUpdate(plugin, service, target, writerId);
+                    return;
                 }
+#endif
+                service.Update(target);
+                return;
             }
-            finally
+
+            plugin.Tracing.Trace("EXT12 dispatching {0} {1}. InternalWriter={2}; Fields={3}; CorrelationId: {4}",
+                message, target.LogicalName, internalWrite, DescribeFields(target), root.CorrelationId);
+            IOrganizationService lineService = internalWrite
+                ? OpportunityProcessService.GetInternalWriterService(plugin, writerId)
+                : CallerAuthorization.GetInitiatingUserService(plugin);
+            switch (message)
             {
-                root.SharedVariables.Remove(OpportunityMessageKey);
-                root.SharedVariables.Remove(OpportunityWriterKey);
-                root.SharedVariables.Remove(OpportunityWriteKey);
+                case CrmConstants.Messages.Create:
+                    if (lineService.Create(target) != target.Id)
+                        throw CrmExeption.Create("CRM010", "The created Line identifier is inconsistent.", root.CorrelationId);
+                    root.SharedVariables.Add(ChangedLineKey, target.Id);
+                    break;
+                case CrmConstants.Messages.Delete:
+                    TraceLineDeleteIdentity(plugin.Tracing, "issuing API", root, writerId);
+                    lineService.Delete(target.LogicalName, target.Id);
+                    root.SharedVariables.Add(ChangedLineKey, target.Id);
+                    break;
+                default:
+                    lineService.Update(target);
+                    break;
             }
         }
 
-        public static bool IsAuthorizedOpportunityWrite(IPluginExecutionContext context)
+#if EXT11_DEV_BPF_DIAGNOSTICS
+        private static void DispatchTransitionBpfUpdate(PluginContext plugin, IOrganizationService service, Entity target, Guid writerId)
         {
-            if (!IsValidNestedOperation(context))
-                return false;
-
-            IPluginExecutionContext root = context.ParentContext;
-            if (!root.SharedVariables.TryGetValue(LatchedOpportunityKey, out object id) || !(id is Guid parentId) ||
-                !IsLatchedOpportunity(root, parentId) || root.OrganizationId != context.OrganizationId ||
-                !root.SharedVariables.TryGetValue(OpportunityWriterKey, out object writer) ||
-                !(writer is Guid writerId) || writerId != context.UserId ||
-                !root.SharedVariables.TryGetValue(OpportunityMessageKey, out object writeMessage) ||
-                !Equals(context.MessageName, writeMessage) ||
-                !root.SharedVariables.TryGetValue(OpportunityWriteKey, out object payload) || !(payload is Entity expected) ||
-                !context.InputParameters.TryGetValue(CrmConstants.Parameters.Target, out object input))
-                return false;
-
-            Entity target = context.MessageName == CrmConstants.Messages.Delete && input is EntityReference reference
-                ? new Entity(reference.LogicalName, reference.Id)
-                : input as Entity;
-            if (target == null || target.LogicalName != context.PrimaryEntityName || target.LogicalName != expected.LogicalName ||
-                target.Id != expected.Id || target.Attributes.Count != expected.Attributes.Count ||
-                !IsOpportunityPayload(root, parentId, target, context.MessageName) ||
-                IsInternalWrite(target.LogicalName) == (writerId == root.InitiatingUserId))
-                return false;
-
-            foreach (var attribute in target.Attributes)
+            try
             {
-                if (!expected.Attributes.TryGetValue(attribute.Key, out object expectedValue) ||
-                    !SameValue(attribute.Value, expectedValue))
-                    return false;
+                service.Update(target);
             }
-
-            if (target.LogicalName == Tables.OpportunityBpf || target.LogicalName == Tables.ApprovalRequest ||
-                context.MessageName == CrmConstants.Messages.Delete)
+            catch (FaultException<OrganizationServiceFault> error)
             {
-                Entity previous = EntitySnapshotHelper.RequirePreImage(context);
-                string parentField = target.LogicalName == Tables.OpportunityBpf ? Fields.BpfOpportunity : Fields.Opportunity;
-                if (previous.Id != target.Id ||
-                    !SameReference(previous.GetAttributeValue<EntityReference>(parentField),
-                        new EntityReference(Tables.Opportunity, parentId)))
-                    return false;
+                try
+                {
+                    IPluginExecutionContext context = plugin.Context;
+                    plugin.Tracing?.Trace("EXT11 BPF Update SDK call failed. IntendedIdentity=configured Internal Writer; " +
+                        "IntendedWriterIsInitiator={0}; IntendedWriterIsApiUser={1}; correlation={2}.",
+                        writerId == context.InitiatingUserId, writerId == context.UserId, context.CorrelationId);
+                    TraceBpfFault(plugin, writerId, error.Detail, "EXT11", CrmConstants.Messages.Update);
+                }
+                catch (Exception)
+                {
+                    // A diagnostic failure must not replace the original Dataverse fault.
+                }
 
-                if (target.LogicalName == Tables.ApprovalRequest &&
-                    !Domain.ApprovalRules.ShouldSupersede(previous.GetAttributeValue<OptionSetValue>(Fields.Result)?.Value ?? -1))
-                    return false;
+                throw;
             }
-
-            return true;
         }
+#endif
 
         private static bool IsInternalWrite(string table)
         {
@@ -163,8 +149,8 @@ namespace vn_crm.s.Security
             }
 
             return target.LogicalName == Tables.Opportunity && target.Id == parentId &&
-                (HasFields(target, Fields.Total, Fields.MaxDiscount, Fields.LastProgressOn) ||
-                 (HasFields(target, Fields.Total, Fields.MaxDiscount, Fields.LastProgressOn, Fields.CurrentApproval) &&
+                (HasFields(target, Fields.Total, Fields.MaxDiscount) ||
+                 (HasFields(target, Fields.Total, Fields.MaxDiscount, Fields.CurrentApproval) &&
                   target[Fields.CurrentApproval] == null));
         }
 
@@ -188,7 +174,7 @@ namespace vn_crm.s.Security
                 return false;
 
             if (command == "Advance")
-                return HasFields(target, Fields.Stage, Fields.Probability, Fields.StageEnteredOn, Fields.LastProgressOn);
+                return HasFields(target, Fields.Stage, Fields.Probability);
 
             bool won = command == "Won";
             if (HasFields(target, Fields.StateCode, Fields.StatusCode))
@@ -199,8 +185,8 @@ namespace vn_crm.s.Security
             }
 
             return won
-                ? HasFields(target, Fields.Probability, Fields.ActualCloseDate, Fields.ClosedAmount, Fields.CloseComments, Fields.LastProgressOn)
-                : HasFields(target, Fields.Probability, Fields.ActualCloseDate, Fields.ClosedAmount, Fields.CloseComments, Fields.LastProgressOn, Fields.LossReason);
+                ? HasFields(target, Fields.Probability, Fields.ActualCloseDate, Fields.ClosedAmount, Fields.CloseComments)
+                : HasFields(target, Fields.Probability, Fields.ActualCloseDate, Fields.ClosedAmount, Fields.CloseComments, Fields.LossReason);
         }
 
         private static bool HasFields(Entity target, params string[] fields)

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Microsoft.Crm.Sdk.Messages;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using vn_crm.s.Common;
@@ -68,14 +69,37 @@ namespace vn_crm.s.Plugins
                     "Invalid SalesGuard registration.",
                     context.CorrelationId);
             }
-            if (ProtectedOperationScope.IsAuthorizedQualificationWrite(context) ||
-                ProtectedOperationScope.IsAuthorizedOpportunityWrite(context))
-                return;
+            if (ProtectedOperationScope.IsLegacyStateOperation(context.MessageName))
+            {
+                if (context.PrimaryEntityName == CrmConstants.Tables.Lead &&
+                    ProtectedOperationScope.IsAuthorizedQualificationStateCallback(plugin))
+                    return;
+
+                if (context.PrimaryEntityName == CrmConstants.Tables.Opportunity &&
+                    ProtectedOperationScope.IsAuthorizedTransitionStateCallback(plugin))
+                    return;
+            }
+
+            if (context.MessageName == CrmConstants.Messages.Create ||
+                context.MessageName == CrmConstants.Messages.Update ||
+                context.MessageName == CrmConstants.Messages.Delete)
+            {
+                bool protectedTarget = context.PrimaryEntityName == CrmConstants.Tables.OpportunityBpf ||
+                    context.PrimaryEntityName == CrmConstants.Tables.OpportunityLine ||
+                    context.PrimaryEntityName == CrmConstants.Tables.ApprovalRequest ||
+                    (context.PrimaryEntityName == CrmConstants.Tables.Opportunity &&
+                     context.MessageName == CrmConstants.Messages.Create);
+
+                // Depth selects diagnostics only. It never authorizes the write.
+                ITracingService tracing = protectedTarget || context.Depth > 1 ? plugin.Tracing : null;
+                if (ProtectedOperationScope.IsAuthorizedProtectedWrite(context, tracing, plugin))
+                    return;
+            }
 
             if (context.MessageName == CrmConstants.Messages.Associate ||
                 context.MessageName == CrmConstants.Messages.Disassociate)
             {
-                ValidateRelationshipOperation(context);
+                ValidateRelationshipOperation(context, plugin.Tracing);
                 return;
             }
 
@@ -133,9 +157,6 @@ namespace vn_crm.s.Plugins
 
             if (context.MessageName == CrmConstants.Messages.Update)
             {
-                if (ProtectedOperationScope.IsAuthorizedOpportunitySequenceUpdate(context))
-                    return;
-
                 CallerAuthorization.RejectTechnicalSalesCaller(plugin, includeExecutionUser: true);
                 ValidateOpportunityUpdate(plugin, RequireTarget(context));
                 return;
@@ -164,32 +185,77 @@ namespace vn_crm.s.Plugins
         private static void ValidateLeadCreate(PluginContext plugin, Entity target)
         {
             Guid correlationId = plugin.Context.CorrelationId;
+            var rejectedFields = new List<string>();
 
             foreach (string attribute in target.Attributes.Keys)
             {
                 if (LeadConversionFields.Contains(attribute) ||
-                    (!OrdinaryLeadFields.Contains(attribute) && attribute != CrmConstants.Fields.OwnerId &&
-                     attribute != CrmConstants.Fields.TransactionCurrencyId && attribute != CrmConstants.Fields.LeadId))
-                    RejectProtectedWrite(plugin.Context, "CRM005");
+                    (!OrdinaryLeadFields.Contains(attribute) &&
+                     !EntitySnapshotHelper.IsSystemAuditField(attribute) &&
+                     attribute != CrmConstants.Fields.OwnerId &&
+                     attribute != CrmConstants.Fields.TransactionCurrencyId &&
+                     attribute != CrmConstants.Fields.LeadId &&
+                     attribute != CrmConstants.Fields.TimeZoneRuleVersionNumber &&
+                     attribute != CrmConstants.Fields.OwningBusinessUnit))
+                {
+                    rejectedFields.Add(attribute);
+                }
             }
 
-            int state = target.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StateCode)?.Value ?? CrmConstants.RecordState.Active;
-            int status = target.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StatusCode)?.Value
-                ?? CrmConstants.LeadStatus.New;
+            if (rejectedFields.Count > 0)
+            {
+                string fields = string.Join(", ", rejectedFields);
+                plugin.Tracing.Trace("Lead Create rejected attributes: {0}", fields);
 
-            if (state != CrmConstants.RecordState.Active || status != CrmConstants.LeadStatus.New)
+                throw CrmExeption.Create(
+                    "CRM005",
+                    "Lead creation cannot set fields: " + fields,
+                    correlationId);
+            }
+
+            int state = target.GetAttributeValue<OptionSetValue>(
+                CrmConstants.Fields.StateCode)?.Value ?? CrmConstants.RecordState.Active;
+            int status = target.GetAttributeValue<OptionSetValue>(
+                CrmConstants.Fields.StatusCode)?.Value ?? CrmConstants.LeadStatus.New;
+
+            // BR01 / DM04: never create a Contacted, Qualified, Disqualified
+            // or inactive Lead. Normalize the legacy Active default only.
+            if (state != CrmConstants.RecordState.Active ||
+                (status != CrmConstants.LeadStatus.New && !LeadRules.IsLegacyActiveStatus(state, status)))
             {
                 throw CrmExeption.Create(
                     "CRM001",
                     "A new Lead must start as Active/New.",
                     correlationId);
             }
-            EntityReference owner = target.GetAttributeValue<EntityReference>(CrmConstants.Fields.OwnerId);
+
+            EntityReference owner = target.GetAttributeValue<EntityReference>(
+                CrmConstants.Fields.OwnerId);
 
             if (owner != null &&
-                (owner.LogicalName != CrmConstants.Tables.SystemUser || owner.Id != plugin.Context.InitiatingUserId))
+                (owner.LogicalName != CrmConstants.Tables.SystemUser ||
+                 owner.Id != plugin.Context.InitiatingUserId))
             {
                 RejectProtectedWrite(plugin.Context, "CRM018");
+            }
+
+            // An automatically supplied owning business unit must match
+            // the initiating user's BU. Do not allow cross-BU creation.
+            if (target.Contains(CrmConstants.Fields.OwningBusinessUnit))
+            {
+                Entity caller = CallerAuthorization.RetrieveEnabledCaller(plugin);
+                EntityReference callerBU = caller.GetAttributeValue<EntityReference>(
+                    CrmConstants.Fields.BusinessUnitId);
+                EntityReference owningBU = target.GetAttributeValue<EntityReference>(
+                    CrmConstants.Fields.OwningBusinessUnit);
+
+                if (callerBU == null ||
+                    owningBU == null ||
+                    owningBU.LogicalName != CrmConstants.Tables.BusinessUnit ||
+                    owningBU.Id != callerBU.Id)
+                {
+                    RejectProtectedWrite(plugin.Context, "CRM018");
+                }
             }
 
             if (target.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.Source) == null)
@@ -198,6 +264,8 @@ namespace vn_crm.s.Plugins
             if (target.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.Rating) == null)
                 target[CrmConstants.Fields.Rating] = new OptionSetValue(CrmConstants.LeadRating.Warm);
 
+            // Persist the BRD's canonical values, even if the form submitted
+            // the platform's legacy default status reason.
             target[CrmConstants.Fields.StateCode] = new OptionSetValue(CrmConstants.RecordState.Active);
             target[CrmConstants.Fields.StatusCode] = new OptionSetValue(CrmConstants.LeadStatus.New);
 
@@ -215,20 +283,50 @@ namespace vn_crm.s.Plugins
             int previousState = RequireChoice(previousRecord, CrmConstants.Fields.StateCode, context);
             int previousStatus = RequireChoice(previousRecord, CrmConstants.Fields.StatusCode, context);
 
-            LeadRules.ValidateOpenState(previousState, previousStatus, correlationId);
+            bool legacyActive = LeadRules.IsLegacyActiveStatus(previousState, previousStatus);
+            if (!legacyActive)
+                LeadRules.ValidateOpenState(previousState, previousStatus, correlationId);
 
             foreach (string attribute in target.Attributes.Keys)
             {
-                if (attribute == CrmConstants.Fields.OwnerId || attribute == CrmConstants.Fields.OwningBusinessUnit)
+                if (attribute == CrmConstants.Fields.LeadId)
+                {
+                    if (!EntitySnapshotHelper.MatchesPrimaryIdEcho(context, target, previousRecord, CrmConstants.Fields.LeadId))
+                        RejectProtectedWrite(context, "CRM005");
+                    continue;
+                }
+                if (attribute == CrmConstants.Fields.OwnerId ||
+                    attribute == CrmConstants.Fields.OwningBusinessUnit)
+                {
                     RejectProtectedWrite(context, "CRM018");
+                }
 
-                if (!OrdinaryLeadFields.Contains(attribute))
+                if (!OrdinaryLeadFields.Contains(attribute) && !EntitySnapshotHelper.IsSystemAuditField(attribute))
+                {
+                    plugin.Tracing.Trace(
+                        "Ordinary update rejected attribute: {0}",
+                        attribute);
+
                     RejectProtectedWrite(context, "CRM005");
+                }
             }
 
+            target.Attributes.Remove(CrmConstants.Fields.LeadId);
             ValidateBaseCurrency(plugin, effectiveRecord);
             int nextState = RequireChoice(effectiveRecord, CrmConstants.Fields.StateCode, context);
             int nextStatus = RequireChoice(effectiveRecord, CrmConstants.Fields.StatusCode, context);
+
+            // Legacy Active rows require an explicit correction before normal transitions.
+            if (legacyActive)
+            {
+                LeadRules.ValidateLegacyNewDestination(nextState, nextStatus, correlationId);
+                if (target.Id == Guid.Empty || target.Id != previousRecord.Id)
+                    RejectProtectedWrite(context, "CRM005");
+
+                CallerAuthorization.RequireRecordAccess(plugin, target.ToEntityReference(), AccessRights.WriteAccess);
+                ValidateOpenLeadFields(plugin, effectiveRecord);
+                return;
+            }
 
             if (nextState == CrmConstants.RecordState.Active && nextStatus == CrmConstants.LeadStatus.New)
             {
@@ -312,13 +410,28 @@ namespace vn_crm.s.Plugins
             }
             foreach (string attribute in target.Attributes.Keys)
             {
+                if (attribute == CrmConstants.Fields.OpportunityId)
+                {
+                    if (!EntitySnapshotHelper.MatchesPrimaryIdEcho(context, target, previousRecord, CrmConstants.Fields.OpportunityId))
+                    {
+                        plugin.Tracing.Trace("PL02 ordinary Opportunity update has an invalid primary ID echo. Type={0}. CorrelationId: {1}",
+                            target[attribute]?.GetType().Name ?? "null", context.CorrelationId);
+                        RejectProtectedWrite(context, "CRM006");
+                    }
+                    continue;
+                }
+
                 if (attribute == CrmConstants.Fields.OwnerId || attribute == CrmConstants.Fields.OwningBusinessUnit)
                     RejectProtectedWrite(context, "CRM018");
 
-                if (!OrdinaryOpportunityFields.Contains(attribute))
+                if (!OrdinaryOpportunityFields.Contains(attribute) && !EntitySnapshotHelper.IsSystemAuditField(attribute))
+                {
+                    plugin.Tracing.Trace("Ordinary update rejected attribute: {0}", attribute);
                     RejectProtectedWrite(context, "CRM006");
+                }
             }
 
+            target.Attributes.Remove(CrmConstants.Fields.OpportunityId);
             Entity effectiveRecord = EntitySnapshotHelper.MergeAttributes(previousRecord, target);
 
             OpportunityRules.ValidateBudget(target.GetAttributeValue<Money>(CrmConstants.Fields.Budget)?.Value, context.CorrelationId);
@@ -376,7 +489,7 @@ namespace vn_crm.s.Plugins
             return false;
         }
 
-        private static void ValidateRelationshipOperation(IPluginExecutionContext context)
+        private static void ValidateRelationshipOperation(IPluginExecutionContext context, ITracingService tracing)
         {
             if (!context.InputParameters.Contains(CrmConstants.Parameters.Relationship) ||
                 !(context.InputParameters[CrmConstants.Parameters.Relationship] is Relationship) ||
@@ -394,11 +507,21 @@ namespace vn_crm.s.Plugins
             {
                 if ((IsProtectedSalesTable(target.LogicalName) &&
                      (IsProtectedSalesTable(relatedRecord.LogicalName) || IsCustomerOrProduct(relatedRecord.LogicalName))) ||
-                    (IsCustomerOrProduct(target.LogicalName) && IsProtectedSalesTable(relatedRecord.LogicalName)))
+                    (IsCustomerOrProduct(target.LogicalName) && IsProtectedSalesTable(relatedRecord.LogicalName)) ||
+                    IsBpfDefinitionLink(target.LogicalName, relatedRecord.LogicalName) ||
+                    IsBpfDefinitionLink(relatedRecord.LogicalName, target.LogicalName))
                 {
+                    tracing?.Trace("PL02 denied {0} between {1} and {2}. CorrelationId: {3}",
+                        context.MessageName, target.LogicalName, relatedRecord.LogicalName, context.CorrelationId);
                     RejectProtectedWrite(context, "CRM006");
                 }
             }
+        }
+
+        private static bool IsBpfDefinitionLink(string bpfTable, string definitionTable)
+        {
+            return bpfTable == CrmConstants.Tables.OpportunityBpf &&
+                   (definitionTable == CrmConstants.Tables.ProcessStage || definitionTable == CrmConstants.Tables.Workflow);
         }
 
         private static bool IsProtectedSalesTable(string logicalName)

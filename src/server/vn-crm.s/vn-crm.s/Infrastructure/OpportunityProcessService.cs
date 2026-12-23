@@ -10,7 +10,7 @@ namespace vn_crm.s.Infrastructure
 {
     internal static class OpportunityProcessService
     {
-        public static void CreateInitialInstance(PluginContext plugin, EntityReference opportunity)
+        public static void CreateInitialInstance(PluginContext plugin, EntityReference opportunity, Guid instanceId)
         {
             TransactionCoordinator.EnsureTransaction(plugin.Context);
 
@@ -23,9 +23,8 @@ namespace vn_crm.s.Infrastructure
 
             IOrganizationService writerService = GetInternalWriterService(plugin, writerId);
 
-            Entity process = RetrieveActiveProcess(plugin, writerService);
-
-            Entity qualifyStage = RetrieveQualifyStage(plugin, writerService, process.Id);
+            plugin.Tracing.Trace("EXT10 resolving the Qualify stage of the active BPF.");
+            Entity qualifyStage = ReadInitialStage(plugin, writerService, out Entity process);
 
             EntityCollection existingInstances = RetrieveInstances(writerService, opportunity.Id);
 
@@ -37,53 +36,81 @@ namespace vn_crm.s.Infrastructure
                     plugin.Context.CorrelationId);
             }
 
-            Entity instance = new Entity(CrmConstants.Tables.OpportunityBpf)
-            {
-                Id = Guid.NewGuid(),
+            Entity instance = BuildInitialInstance(opportunity, instanceId, qualifyStage.Id);
 
-                [CrmConstants.Fields.BpfOpportunity] = opportunity,
+            ProtectedOperationScope.CreateQualificationBpf(plugin, instance, opportunity, writerId, writerService);
 
-                [CrmConstants.Fields.ActiveStageId] =
-                    qualifyStage.ToEntityReference(),
-
-                [CrmConstants.Fields.TraversedPath] =
-                    qualifyStage.Id.ToString("D")
-            };
-
-            ProtectedOperationScope.CreateQualificationBpf(
-                plugin, instance, opportunity, writerId);
-
+            plugin.Tracing.Trace("EXT10 verifying the initial BPF instance and traversed path.");
             VerifyInitialInstance(
-                plugin, writerService, opportunity.Id, instance.Id, qualifyStage.Id);
+                plugin, writerService, opportunity.Id, instance.Id, qualifyStage.Id, process.Id);
+        }
+
+        internal static Entity ReadInitialStage(PluginContext plugin, IOrganizationService service, out Entity process)
+        {
+            process = RetrieveActiveProcess(plugin, service);
+            return RetrieveQualifyStage(plugin, service, process.Id);
+        }
+
+        internal static Entity BuildInitialInstance(EntityReference opportunity, Guid instanceId, Guid stageId)
+        {
+            return new Entity(CrmConstants.Tables.OpportunityBpf, instanceId)
+            {
+                [CrmConstants.Fields.BpfOpportunity] = opportunity,
+                [CrmConstants.Fields.ActiveStageId] = new EntityReference(CrmConstants.Tables.ProcessStage, stageId),
+                [CrmConstants.Fields.TraversedPath] = stageId.ToString("D")
+            };
         }
 
         public static void AdvanceInstance(PluginContext plugin, Guid opportunityId, int currentStage, int nextStage)
         {
-            Guid correlationId = plugin.Context.CorrelationId;
-            OpportunityRules.ValidateTransition(currentStage, nextStage, correlationId);
             Guid writerId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId);
             IOrganizationService writer = GetInternalWriterService(plugin, writerId);
+            Entity update = BuildAdvanceUpdate(plugin, writer, opportunityId, currentStage, nextStage);
+            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunityId, update, writerId);
 
-            EntityCollection instances = RetrieveInstances(writer, opportunityId);
+            Entity saved = writer.Retrieve(update.LogicalName, update.Id,
+                new ColumnSet(CrmConstants.Fields.BpfOpportunity, CrmConstants.Fields.ActiveStageId, CrmConstants.Fields.TraversedPath));
+            EntityReference parent = saved.GetAttributeValue<EntityReference>(CrmConstants.Fields.BpfOpportunity);
+            EntityReference stage = saved.GetAttributeValue<EntityReference>(CrmConstants.Fields.ActiveStageId);
+            if (saved.Id != update.Id || parent?.LogicalName != CrmConstants.Tables.Opportunity || parent.Id != opportunityId ||
+                stage?.LogicalName != CrmConstants.Tables.ProcessStage ||
+                stage.Id != update.GetAttributeValue<EntityReference>(CrmConstants.Fields.ActiveStageId).Id ||
+                saved.GetAttributeValue<string>(CrmConstants.Fields.TraversedPath) !=
+                    update.GetAttributeValue<string>(CrmConstants.Fields.TraversedPath))
+                throw CrmExeption.Create("CRM006", "The Opportunity process transition could not be verified.", plugin.Context.CorrelationId);
+        }
+
+        internal static Entity BuildAdvanceUpdate(PluginContext plugin, IOrganizationService service, Guid opportunityId,
+            int currentStage, int nextStage)
+        {
+            Guid correlationId = plugin.Context.CorrelationId;
+            OpportunityRules.ValidateTransition(currentStage, nextStage, correlationId);
+            EntityCollection instances = RetrieveInstances(service, opportunityId);
             if (instances.Entities.Count != 1)
                 throw CrmExeption.Create("CRM006", "The Opportunity must have exactly one process instance.", correlationId);
 
             Entity instance = instances.Entities[0];
-            RetrieveActivePathResponse response = (RetrieveActivePathResponse)writer.Execute(
+            RetrieveActivePathResponse response = (RetrieveActivePathResponse)service.Execute(
                 new RetrieveActivePathRequest { ProcessInstanceId = instance.Id });
             var stages = response.ProcessStages.Entities;
             string[] names = { CrmConstants.BusinessProcess.QualifyStageName, "Develop", "Propose", "Close" };
             if (stages.Count != names.Length)
                 throw CrmExeption.Create("CRM006", "The active Opportunity process path is inconsistent.", correlationId);
 
-            Entity process = RetrieveActiveProcess(plugin, writer);
+            Entity process = RetrieveActiveProcess(plugin, service);
+            EntityReference instanceProcess = instance.GetAttributeValue<EntityReference>(CrmConstants.Fields.ProcessId);
+            if (instanceProcess?.LogicalName != CrmConstants.Tables.Workflow || instanceProcess.Id != process.Id ||
+                instance.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StateCode)?.Value != CrmConstants.RecordState.Active ||
+                instance.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StatusCode)?.Value != 1)
+                throw CrmExeption.Create("CRM006", "The Opportunity process definition or lifecycle is inconsistent.", correlationId);
+
             for (int index = 0; index < names.Length; index++)
             {
                 Entity stage = stages[index];
                 if (stage.GetAttributeValue<string>(CrmConstants.Fields.StageName) != names[index])
                     throw CrmExeption.Create("CRM006", "The active Opportunity process stage order is inconsistent.", correlationId);
 
-                Entity definition = writer.Retrieve(CrmConstants.Tables.ProcessStage, stage.Id,
+                Entity definition = service.Retrieve(CrmConstants.Tables.ProcessStage, stage.Id,
                     new ColumnSet(CrmConstants.Fields.ProcessId));
                 if (definition.GetAttributeValue<EntityReference>(CrmConstants.Fields.ProcessId)?.Id != process.Id)
                     throw CrmExeption.Create("CRM006", "The instance belongs to a different Opportunity process.", correlationId);
@@ -103,15 +130,14 @@ namespace vn_crm.s.Infrastructure
             }
 
             Entity next = stages[currentIndex + 1];
-            Entity update = new Entity(instance.LogicalName, instance.Id)
+            return new Entity(instance.LogicalName, instance.Id)
             {
                 [CrmConstants.Fields.ActiveStageId] = next.ToEntityReference(),
                 [CrmConstants.Fields.TraversedPath] = string.Join(",", path) + "," + next.Id.ToString("D")
             };
-            ProtectedOperationScope.WriteOpportunityChange(plugin, opportunityId, update, writerId);
         }
 
-        internal static IOrganizationService GetInternalWriterService(PluginContext plugin, Guid writerId)
+        internal static IOrganizationService GetInternalWriterService(PluginContext plugin, Guid writerId, Guid? salesCallerId = null)
         {
             Guid workerId = CrmConfiguration.ReadRequiredGuid(
                 plugin, CrmConfiguration.AutomationWorkerId);
@@ -119,7 +145,7 @@ namespace vn_crm.s.Infrastructure
             Guid readerId = CrmConfiguration.ReadRequiredGuid(
                 plugin, CrmConfiguration.IntegrityReaderId);
 
-            if (writerId == plugin.Context.InitiatingUserId ||
+            if (writerId == (salesCallerId ?? plugin.Context.InitiatingUserId) ||
                 writerId == workerId || writerId == readerId)
             {
                 throw CrmExeption.Create(
@@ -152,7 +178,7 @@ namespace vn_crm.s.Infrastructure
         {
             QueryExpression query = new QueryExpression(CrmConstants.Tables.Workflow)
             {
-                ColumnSet = new ColumnSet(CrmConstants.Fields.UniqueName),
+                ColumnSet = new ColumnSet(CrmConstants.Fields.UniqueName, "name"),
                 TopCount = 2
             };
 
@@ -221,7 +247,10 @@ namespace vn_crm.s.Infrastructure
             {
                 ColumnSet = new ColumnSet(
                     CrmConstants.Fields.ActiveStageId,
-                    CrmConstants.Fields.TraversedPath),
+                    CrmConstants.Fields.TraversedPath,
+                    CrmConstants.Fields.ProcessId,
+                    CrmConstants.Fields.StateCode,
+                    CrmConstants.Fields.StatusCode),
 
                 TopCount = 2
             };
@@ -235,7 +264,7 @@ namespace vn_crm.s.Infrastructure
         }
 
         private static void VerifyInitialInstance(PluginContext plugin, IOrganizationService service,
-            Guid opportunityId, Guid instanceId, Guid stageId)
+            Guid opportunityId, Guid instanceId, Guid stageId, Guid processId)
         {
             EntityCollection instances = RetrieveInstances(service, opportunityId);
 
@@ -249,6 +278,12 @@ namespace vn_crm.s.Infrastructure
             }
 
             Entity instance = instances.Entities[0];
+            EntityReference process = instance.GetAttributeValue<EntityReference>(CrmConstants.Fields.ProcessId);
+            if (process?.LogicalName != CrmConstants.Tables.Workflow || process.Id != processId ||
+                instance.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StateCode)?.Value != CrmConstants.RecordState.Active ||
+                instance.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StatusCode)?.Value != 1)
+                throw CrmExeption.Create("CRM006", "The initial Opportunity process definition or lifecycle is inconsistent.",
+                    plugin.Context.CorrelationId);
 
             EntityReference activeStage =
                 instance.GetAttributeValue<EntityReference>(CrmConstants.Fields.ActiveStageId);

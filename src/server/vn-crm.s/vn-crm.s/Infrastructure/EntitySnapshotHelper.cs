@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Microsoft.Xrm.Sdk;
 using vn_crm.s.Common;
 
@@ -6,6 +7,31 @@ namespace vn_crm.s.Infrastructure
 {
     internal static class EntitySnapshotHelper
     {
+        private static readonly HashSet<string> SystemAuditFields =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            {
+                "createdby",
+                "createdon",
+                "createdonbehalfby",
+                "modifiedby",
+                "modifiedon",
+                "modifiedonbehalfby"
+            };
+
+        // Standard audit columns exported as read-only for Create and Update.
+        public static bool IsSystemAuditField(string field) => SystemAuditFields.Contains(field);
+
+        internal static bool IsPrimaryIdValue(object value, Guid id) =>
+            id != Guid.Empty && value is Guid supplied && supplied == id;
+
+        internal static bool MatchesPrimaryIdEcho(IPluginExecutionContext context, Entity target, Entity previous, string primaryId)
+        {
+            return target.LogicalName == context.PrimaryEntityName && previous.LogicalName == target.LogicalName &&
+                previous.Id == target.Id && (context.PrimaryEntityId == Guid.Empty || context.PrimaryEntityId == target.Id) &&
+                target.Attributes.TryGetValue(primaryId, out object value) && IsPrimaryIdValue(value, target.Id) &&
+                (!previous.Attributes.TryGetValue(primaryId, out object saved) || IsPrimaryIdValue(saved, previous.Id));
+        }
+
         public const string PreImageAlias = "PreImage";
         public static Entity RequirePreImage(IPluginExecutionContext context)
         {

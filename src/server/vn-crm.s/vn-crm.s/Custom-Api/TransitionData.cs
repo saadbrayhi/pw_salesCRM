@@ -1,6 +1,7 @@
 using System;
 using Microsoft.Xrm.Sdk;
 using vn_crm.s.Common;
+using vn_crm.s.Domain;
 using vn_crm.s.Infrastructure;
 
 namespace vn_crm.s.CustomApi
@@ -15,7 +16,7 @@ namespace vn_crm.s.CustomApi
         public DateTime? ActualCloseDate { get; private set; }
         public int? LossReason { get; private set; }
         private TransitionData() {}
-        public static TransitionData Read(IPluginExecutionContext context)
+        public static TransitionData Read(IPluginExecutionContext context, ITracingService tracing = null)
         {
         Guid correlationId = context.CorrelationId;
         ParameterCollection parameters = context.InputParameters;
@@ -68,6 +69,11 @@ namespace vn_crm.s.CustomApi
         // Read command-specific parameters
         if (command == "Advance")
         {
+            bool present = parameters.TryGetValue(CrmConstants.Parameters.TargetStage, out object suppliedStage);
+            tracing?.Trace("EXT11 TargetStage at API entry. Present={0}; SdkType={1}; Value={2}; correlation={3}.",
+                present, suppliedStage?.GetType().FullName ?? "(none)",
+                suppliedStage is int value ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "(none)",
+                correlationId);
             data.TargetStage = ReadOptional<int>(
                 parameters,
                 CrmConstants.Parameters.TargetStage,
@@ -81,6 +87,17 @@ namespace vn_crm.s.CustomApi
 
         return data;
         }
+        internal int ResolveAdvanceStage(int currentStage, Guid correlationId, ITracingService tracing)
+        {
+            int? expected = OpportunityRules.FindNextStage(currentStage);
+            tracing?.Trace("EXT11 Advance stage. Current={0}; Requested={1}; Expected={2}; correlation={3}.",
+                currentStage, TargetStage?.ToString() ?? "(omitted)", expected?.ToString() ?? "(none)", correlationId);
+
+            int target = TargetStage ?? expected.GetValueOrDefault();
+            OpportunityRules.ValidateTransition(currentStage, target, correlationId);
+            return target;
+        }
+
         private static T? ReadOptional<T>(
         ParameterCollection parameters,string parameterName,string errorCode,Guid correlationId) where T : struct
         {

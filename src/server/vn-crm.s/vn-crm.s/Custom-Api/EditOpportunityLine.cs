@@ -21,7 +21,7 @@ namespace vn_crm.s.CustomApi
             try
             {
                 OpportunityCommand.RequireRoot(plugin.Context, CrmConstants.CustomApis.EditOpportunityLine);
-                ApplyChange(plugin, LineCommandData.Read(plugin.Context));
+                ApplyChange(plugin, LineCommandData.Read(plugin.Context, plugin.Tracing));
             }
             catch (Exception error)
             {
@@ -32,13 +32,14 @@ namespace vn_crm.s.CustomApi
 
         private static void ApplyChange(PluginContext plugin, LineCommandData data)
         {
-            Entity opportunity = OpportunityCommand.RetrieveOpen(plugin, data.Opportunity);
+            Entity opportunity = OpportunityCommand.RetrieveOpen(plugin, data.Opportunity, Fields.Stage, Fields.Probability);
             EntityReference currency = OpportunityCommand.RequireBaseCurrency(plugin, opportunity);
             Guid caller = plugin.Context.InitiatingUserId;
 
+            plugin.Tracing.Trace("EXT12 preparing {0}. CorrelationId: {1}", data.IsAdd ? "Add" : "Remove", plugin.Context.CorrelationId);
             Entity target = data.IsAdd
-                ? PrepareAdd(plugin, data, opportunity, currency)
-                : PrepareRemove(plugin, data, opportunity);
+                ? PrepareAdd(plugin, data, opportunity, currency, caller)
+                : PrepareRemove(plugin, data, opportunity, caller);
 
             TransactionCoordinator.CompareAndBump(plugin, opportunity.Id, data.ExpectedRowVersion);
             ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, target, caller,
@@ -46,16 +47,21 @@ namespace vn_crm.s.CustomApi
 
             PricingService.OpportunityAmounts amounts = OpportunityLineTotals.Read(plugin, opportunity, currency);
             bool clearedApproval = CurrentApproval.InvalidateForLineChange(plugin, opportunity);
-            Entity update = new Entity(Tables.Opportunity, opportunity.Id)
-            {
-                [Fields.Total] = new Money(amounts.Total),
-                [Fields.MaxDiscount] = amounts.MaxDiscount,
-                [Fields.LastProgressOn] = DateTime.UtcNow
-            };
-            if (clearedApproval)
-                update[Fields.CurrentApproval] = null;
-
+            Entity update = BuildAggregateUpdate(opportunity.Id, amounts, clearedApproval);
+            DateTime issuedOn = DateTime.UtcNow;
             ProtectedOperationScope.WriteOpportunityChange(plugin, opportunity.Id, update, caller);
+
+            Entity saved = plugin.Service.Retrieve(Tables.Opportunity, opportunity.Id,
+                new ColumnSet(Fields.Total, Fields.MaxDiscount, Fields.LastProgressOn, Fields.CurrentApproval,
+                    Fields.Stage, Fields.Probability));
+            DateTime? progress = saved.GetAttributeValue<DateTime?>(Fields.LastProgressOn);
+            if (saved.GetAttributeValue<Money>(Fields.Total)?.Value != amounts.Total ||
+                saved.GetAttributeValue<decimal?>(Fields.MaxDiscount) != amounts.MaxDiscount ||
+                !progress.HasValue || progress.Value < issuedOn.AddSeconds(-1) || progress.Value > DateTime.UtcNow.AddSeconds(1) ||
+                saved.GetAttributeValue<EntityReference>(Fields.CurrentApproval) != null ||
+                saved.GetAttributeValue<OptionSetValue>(Fields.Stage)?.Value != opportunity.GetAttributeValue<OptionSetValue>(Fields.Stage)?.Value ||
+                saved.GetAttributeValue<int?>(Fields.Probability) != opportunity.GetAttributeValue<int?>(Fields.Probability))
+                throw CrmExeption.Create("CRM006", "The saved Line totals or approval pointer could not be verified.", plugin.Context.CorrelationId);
 
             plugin.Context.OutputParameters[Parameters.LineId] = data.LineId;
             plugin.Context.OutputParameters[Parameters.Total] = amounts.Total;
@@ -63,22 +69,37 @@ namespace vn_crm.s.CustomApi
             plugin.Context.OutputParameters[Parameters.CorrelationId] = plugin.Context.CorrelationId.ToString("D");
         }
 
-        private static Entity PrepareAdd(PluginContext plugin, LineCommandData data, Entity opportunity, EntityReference currency)
+        internal static Entity BuildAggregateUpdate(Guid opportunityId, PricingService.OpportunityAmounts amounts, bool clearApproval)
+        {
+            var update = new Entity(Tables.Opportunity, opportunityId)
+            {
+                [Fields.Total] = new Money(amounts.Total),
+                [Fields.MaxDiscount] = amounts.MaxDiscount
+            };
+            if (clearApproval)
+                update[Fields.CurrentApproval] = null;
+            return update;
+        }
+
+        internal static Entity PrepareAdd(PluginContext plugin, LineCommandData data, Entity opportunity,
+            EntityReference currency, Guid salesCaller)
         {
             Guid correlationId = plugin.Context.CorrelationId;
             EntityReference owner = opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId);
-            CallerAuthorization.RequireTablePrivileges(plugin, Tables.OpportunityLine,
+            CallerAuthorization.RequireTablePrivileges(plugin, salesCaller, Tables.OpportunityLine,
                 PrivilegeType.Create, PrivilegeType.Read, PrivilegeType.Append);
-            if (owner.Id != plugin.Context.InitiatingUserId)
-                CallerAuthorization.RequireTablePrivileges(plugin, Tables.OpportunityLine, PrivilegeType.Assign);
+            if (owner.Id != salesCaller)
+                CallerAuthorization.RequireTablePrivileges(plugin, salesCaller, Tables.OpportunityLine, PrivilegeType.Assign);
 
-            CallerAuthorization.RequireRecordAccess(plugin, data.Opportunity, AccessRights.AppendToAccess);
-            if (FindLine(plugin.Service, data) != null)
+            CallerAuthorization.RequireRecordAccess(plugin, data.Opportunity, AccessRights.AppendToAccess, salesCaller);
+            IOrganizationService caller = CallerAuthorization.GetSalesCallerService(plugin, salesCaller);
+            if (FindLine(caller, data) != null)
                 throw CrmExeption.Create("CRM010", "This Line identifier is already in use. Check the saved Line.", correlationId);
 
             EntityReference productRef = new EntityReference(Tables.Product, data.ProductId.Value);
-            CallerAuthorization.RequireRecordAccess(plugin, productRef, AccessRights.ReadAccess | AccessRights.AppendToAccess);
-            Entity product = plugin.Service.Retrieve(productRef.LogicalName, productRef.Id,
+            plugin.Tracing.Trace("EXT12 checking Product organization privileges. CorrelationId: {0}", correlationId);
+            CallerAuthorization.RequireOrganizationPrivileges(plugin, caller, salesCaller, Tables.Product, PrivilegeType.Read, PrivilegeType.AppendTo);
+            Entity product = caller.Retrieve(productRef.LogicalName, productRef.Id,
                 new ColumnSet(Fields.Name, Fields.Sku, Fields.UnitPrice, Fields.StateCode, Fields.TransactionCurrencyId));
 
             ProductRules.ValidateActive(product.GetAttributeValue<OptionSetValue>(Fields.StateCode)?.Value ?? -1, correlationId);
@@ -112,10 +133,10 @@ namespace vn_crm.s.CustomApi
             };
         }
 
-        private static Entity PrepareRemove(PluginContext plugin, LineCommandData data, Entity opportunity)
+        internal static Entity PrepareRemove(PluginContext plugin, LineCommandData data, Entity opportunity, Guid salesCaller)
         {
-            CallerAuthorization.RequireTablePrivileges(plugin, Tables.OpportunityLine, PrivilegeType.Read, PrivilegeType.Delete);
-            Entity line = FindLine(plugin.Service, data);
+            CallerAuthorization.RequireTablePrivileges(plugin, salesCaller, Tables.OpportunityLine, PrivilegeType.Read, PrivilegeType.Delete);
+            Entity line = FindLine(CallerAuthorization.GetSalesCallerService(plugin, salesCaller), data);
             EntityReference parentOwner = opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId);
             EntityReference parentBusinessUnit = opportunity.GetAttributeValue<EntityReference>(Fields.OwningBusinessUnit);
             EntityReference lineOwner = line?.GetAttributeValue<EntityReference>(Fields.OwnerId);
@@ -128,17 +149,18 @@ namespace vn_crm.s.CustomApi
                     plugin.Context.CorrelationId);
             }
 
-            CallerAuthorization.RequireRecordAccess(plugin, line.ToEntityReference(), AccessRights.ReadAccess | AccessRights.DeleteAccess);
+            CallerAuthorization.RequireRecordAccess(plugin, line.ToEntityReference(), AccessRights.ReadAccess | AccessRights.DeleteAccess, salesCaller);
             return new Entity(line.LogicalName, line.Id);
         }
 
-        private static Entity FindLine(IOrganizationService service, LineCommandData data)
+        internal static Entity FindLine(IOrganizationService service, LineCommandData data, params string[] fields)
         {
             QueryExpression query = new QueryExpression(Tables.OpportunityLine)
             {
                 ColumnSet = new ColumnSet(Fields.OwnerId, Fields.OwningBusinessUnit),
                 TopCount = 1
             };
+            query.ColumnSet.AddColumns(fields);
             query.Criteria.AddCondition(Fields.OpportunityLineId, ConditionOperator.Equal, data.LineId);
             query.Criteria.AddCondition(Fields.Opportunity, ConditionOperator.Equal, data.Opportunity.Id);
 
@@ -146,7 +168,7 @@ namespace vn_crm.s.CustomApi
             return results.Entities.Count == 0 ? null : results.Entities[0];
         }
 
-        private sealed class LineCommandData
+        internal sealed class LineCommandData
         {
             public EntityReference Opportunity { get; private set; }
             public bool IsAdd { get; private set; }
@@ -156,7 +178,7 @@ namespace vn_crm.s.CustomApi
             public decimal? Quantity { get; private set; }
             public decimal? DiscountPercent { get; private set; }
 
-            public static LineCommandData Read(IPluginExecutionContext context)
+            public static LineCommandData Read(IPluginExecutionContext context, ITracingService tracing = null)
             {
                 ParameterCollection parameters = context.InputParameters;
                 Guid correlationId = context.CorrelationId;
@@ -186,8 +208,7 @@ namespace vn_crm.s.CustomApi
                     if (data.ProductId == Guid.Empty)
                         throw CrmExeption.Create("CRM008", "An active Product is required.", correlationId);
                 }
-                else if (HasValue(parameters, Parameters.ProductId) || HasValue(parameters, Parameters.Quantity) ||
-                    HasValue(parameters, Parameters.DiscountPercent))
+                else if (HasUnexpectedRemoveParameters(context, tracing))
                 {
                     throw CrmExeption.Create("CRM010", "Product, Quantity and Discount Percent are Add parameters.", correlationId);
                 }
@@ -195,9 +216,21 @@ namespace vn_crm.s.CustomApi
                 return data;
             }
 
-            private static bool HasValue(ParameterCollection parameters, string name)
+            private static bool HasUnexpectedRemoveParameters(IPluginExecutionContext context, ITracingService tracing)
             {
-                return parameters.TryGetValue(name, out object value) && value != null;
+                bool unexpected = false;
+                foreach (string name in new[] { Parameters.ProductId, Parameters.Quantity, Parameters.DiscountPercent })
+                {
+                    bool present = context.InputParameters.TryGetValue(name, out object value);
+                    // Remove's omitted parameters arrive as typed defaults indistinguishable from explicit defaults.
+                    bool isDefaultPlaceholder = name == Parameters.ProductId
+                        ? value is Guid id && id == Guid.Empty
+                        : value is decimal number && number == decimal.Zero;
+                    tracing?.Trace("EXT12 Remove parameter {0}. Present={1}; Type={2}; Default={3}. CorrelationId: {4}",
+                        name, present, value?.GetType().Name ?? "(none)", isDefaultPlaceholder, context.CorrelationId);
+                    unexpected |= value != null && !isDefaultPlaceholder;
+                }
+                return unexpected;
             }
 
             private static T Require<T>(ParameterCollection parameters, string name, Guid correlationId)

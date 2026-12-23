@@ -21,15 +21,21 @@ namespace vn_crm.s.CustomApi
             }
             catch (Exception error)
             {
-                throw CrmExeption.FromApiFailure(error, plugin.Context.CorrelationId, plugin.Tracing,
-                    "The Lead could not be qualified. Refresh the Lead to check its current status.");
+                InvalidPluginExecutionException failure = CrmExeption.FromApiFailure(error, plugin.Context.CorrelationId,
+                    plugin.Tracing, "The Lead could not be qualified. Refresh the Lead to check its current status.");
+                plugin.Tracing.Trace("EXT10 aborted. {0}", failure.Message);
+                throw failure;
             }
         }
 
         private static void ExecuteQualification(PluginContext plugin)
         {
             IPluginExecutionContext context = plugin.Context;
+            ITracingService tracing = plugin.Tracing;
+            tracing.Trace("EXT10 start. Stage: {0}; mode: {1}; in transaction: {2}; caller context: {3}; CorrelationId: {4}",
+                context.Stage, context.Mode, context.IsInTransaction, context.UserId == context.InitiatingUserId, context.CorrelationId);
             ValidateExecutionContext(context);
+            tracing.Trace("EXT10 authorizing initiating caller.");
             CallerAuthorization.RejectTechnicalSalesCaller(plugin);
 
             EntityReference leadReference = QualificationData.ReadBoundLead(context);
@@ -37,50 +43,72 @@ namespace vn_crm.s.CustomApi
             IOrganizationService callerService =
                 CallerAuthorization.GetInitiatingUserService(plugin);
 
+            tracing.Trace("EXT10 reading Lead and authorizing access.");
             Entity savedLead = RetrieveLead(callerService, leadReference.Id);
-
             AuthorizeQualification(plugin, savedLead);
+
+            QualificationData.ReadCustomerSelection(context.InputParameters, context.CorrelationId, tracing,
+                out Guid? accountId, out Guid? contactId);
 
             if (IsAlreadyQualified(savedLead))
             {
-                ReturnExistingQualification(plugin, savedLead);
+                tracing.Trace("EXT10 verifying saved qualification for readback.");
+                ReturnExistingQualification(plugin, savedLead, accountId, contactId);
                 return;
             }
 
-            QualificationData qualification = QualificationData.ReadFirstAttempt(context);
+            tracing.Trace("EXT10 checking qualification evidence and Lead RowVersion.");
+            QualificationData qualification = QualificationData.ReadFirstAttempt(context, leadReference, accountId, contactId);
             qualification.ValidateFirstAttemptLead(savedLead, context.CorrelationId);
 
+            tracing.Trace("EXT10 verifying Lead owner and qualification privileges.");
             EntityReference owner = ValidateLeadOwner(plugin, callerService, savedLead);
+            EntityReference ownerBusinessUnit = savedLead.GetAttributeValue<EntityReference>(CrmConstants.Fields.OwningBusinessUnit);
             AuthorizeQualificationPrivileges(plugin, qualification, owner);
-            EntityReference baseCurrency = RetrieveBaseCurrency(plugin, callerService);
 
-            DateTime utcNow = DateTime.UtcNow;
+            tracing.Trace("EXT10 checking base currency.");
+            EntityReference baseCurrency = RetrieveBaseCurrency(plugin, callerService);
 
             ValidateLeadCurrency(plugin, savedLead, baseCurrency);
 
+            tracing.Trace("EXT10 {0} Account.", accountId.HasValue ? "validating existing" : "creating");
             EntityReference account = ResolveAccount(
                 plugin, callerService, qualification, savedLead, owner, baseCurrency);
 
+            tracing.Trace("EXT10 {0} Contact.", contactId.HasValue ? "validating existing" : "creating");
             EntityReference contact = ResolveContact(
                 plugin, callerService, qualification, savedLead, account, owner);
 
-            if (!qualification.ExistingAccountId.HasValue)
+            if (!accountId.HasValue)
+            {
+                tracing.Trace("EXT10 setting Primary Contact on the new Account.");
                 SetNewAccountPrimaryContact(callerService, account, contact);
+            }
 
             Entity opportunity = qualification.BuildOpportunity(
-                savedLead, account, contact, owner, baseCurrency, utcNow, context.CorrelationId);
+                savedLead, account, contact, owner, baseCurrency, context.CorrelationId);
 
-            opportunity.Id = Guid.NewGuid();
+            opportunity.Id = qualification.GetCreatedRecordId(context, CrmConstants.Tables.Opportunity);
 
+            tracing.Trace("EXT10 creating protected Opportunity.");
             EntityReference opportunityReference =
-                ProtectedOperationScope.CreateQualifiedOpportunity(plugin, opportunity);
+                ProtectedOperationScope.CreateQualifiedOpportunity(plugin, opportunity, ownerBusinessUnit);
 
-            OpportunityProcessService.CreateInitialInstance(plugin, opportunityReference);
+            tracing.Trace("EXT10 initializing Opportunity BPF.");
+            OpportunityProcessService.CreateInitialInstance(plugin, opportunityReference,
+                qualification.GetCreatedRecordId(context, CrmConstants.Tables.OpportunityBpf));
+
+            Entity savedOpportunity = callerService.Retrieve(opportunityReference.LogicalName, opportunityReference.Id,
+                new ColumnSet(CrmConstants.Fields.StageEnteredOn));
+            DateTime? qualifiedOn = savedOpportunity.GetAttributeValue<DateTime?>(CrmConstants.Fields.StageEnteredOn);
+            if (!qualifiedOn.HasValue)
+                throw CrmExeption.Create("CRM006", "The initial Opportunity timestamp is unavailable.", context.CorrelationId);
 
             Entity leadUpdate = qualification.BuildQualifiedLeadUpdate(
-                account, contact, opportunityReference, utcNow);
+                account, contact, opportunityReference, qualifiedOn.Value);
 
-            ProtectedOperationScope.CompleteLeadQualification(plugin, leadUpdate);
+            tracing.Trace("EXT10 completing protected Lead Update with IfRowVersionMatches.");
+            ProtectedOperationScope.CompleteLeadQualification(plugin, leadUpdate, ownerBusinessUnit);
 
             SetResponse(
                 context, account.Id, contact.Id, opportunityReference.Id, false);
@@ -89,7 +117,6 @@ namespace vn_crm.s.CustomApi
                 "EXT10 qualification completed. CorrelationId: {0}",
                 context.CorrelationId);
         }
-
         private static void ValidateExecutionContext(IPluginExecutionContext context)
         {
             TransactionCoordinator.EnsureTransaction(context);
@@ -105,7 +132,7 @@ namespace vn_crm.s.CustomApi
             }
         }
 
-        private static Entity RetrieveLead(IOrganizationService service, Guid leadId)
+        internal static Entity RetrieveLead(IOrganizationService service, Guid leadId)
         {
             return service.Retrieve(
                 CrmConstants.Tables.Lead,
@@ -134,20 +161,20 @@ namespace vn_crm.s.CustomApi
                     CrmConstants.Fields.Opportunity,
                     CrmConstants.Fields.QualifiedOn));
         }
-        private static void AuthorizeQualification(PluginContext plugin, Entity savedLead)
+        internal static void AuthorizeQualification(PluginContext plugin, Entity savedLead, Guid? salesCallerId = null)
         {
             Guid repRoleId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesRepRoleId);
             Guid managerRoleId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesManagerRoleId);
             Guid administratorRoleId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesAdministratorRoleId);
 
             CallerAuthorization.RequireSalesRecordScope(
-                plugin, savedLead, repRoleId, managerRoleId, administratorRoleId);
+                plugin, savedLead, repRoleId, managerRoleId, administratorRoleId, salesCallerId);
 
             CallerAuthorization.RequireRecordAccess(
                 plugin,
                 savedLead.ToEntityReference(),
                 AccessRights.ReadAccess | AccessRights.WriteAccess |
-                AccessRights.AppendAccess | AccessRights.AppendToAccess);
+                AccessRights.AppendAccess | AccessRights.AppendToAccess, salesCallerId);
         }
         private static void AuthorizeQualificationPrivileges(
             PluginContext plugin, QualificationData qualification, EntityReference owner)
@@ -207,7 +234,7 @@ namespace vn_crm.s.CustomApi
                 }
             }
         }
-        private static EntityReference ValidateLeadOwner(
+        internal static EntityReference ValidateLeadOwner(
             PluginContext plugin, IOrganizationService service, Entity savedLead)
         {
             EntityReference owner =
@@ -243,14 +270,14 @@ namespace vn_crm.s.CustomApi
                 plugin, CrmConfiguration.SalesAdministratorRoleId);
 
             bool hasEligibleRole =
-                CallerAuthorization.HasDirectRole(plugin, owner.Id, repRoleId) ||
-                CallerAuthorization.HasDirectRole(plugin, owner.Id, managerRoleId) ||
-                CallerAuthorization.HasDirectRole(plugin, owner.Id, administratorRoleId);
+                CallerAuthorization.HasDirectRole(plugin, owner.Id, repRoleId, service) ||
+                CallerAuthorization.HasDirectRole(plugin, owner.Id, managerRoleId, service) ||
+                CallerAuthorization.HasDirectRole(plugin, owner.Id, administratorRoleId, service);
             if (!hasEligibleRole)
             {
                 throw CrmExeption.Create(
                     "CRM018",
-                    "The Lead owner does not have ans eligible sales role.",
+                    "The Lead owner does not have an eligible sales role.",
                     plugin.Context.CorrelationId);
             }
             
@@ -268,7 +295,7 @@ namespace vn_crm.s.CustomApi
 
             return owner;
         }
-        private static EntityReference RetrieveBaseCurrency(
+        internal static EntityReference RetrieveBaseCurrency(
             PluginContext plugin, IOrganizationService service)
         {
             Entity organization = service.Retrieve(
@@ -279,7 +306,7 @@ namespace vn_crm.s.CustomApi
             EntityReference currency =
                 organization.GetAttributeValue<EntityReference>(CrmConstants.Fields.BaseCurrencyId);
 
-            if (currency == null)
+            if (currency == null || currency.LogicalName != CrmConstants.Tables.Currency || currency.Id == Guid.Empty)
             {
                 throw CrmExeption.Create(
                     "CRM008",
@@ -289,7 +316,7 @@ namespace vn_crm.s.CustomApi
 
             return currency;
         }
-        private static void ValidateLeadCurrency(
+        internal static void ValidateLeadCurrency(
             PluginContext plugin, Entity savedLead, EntityReference baseCurrency)
         {
             EntityReference currency =
@@ -298,7 +325,7 @@ namespace vn_crm.s.CustomApi
             Money budget =
                 savedLead.GetAttributeValue<Money>(CrmConstants.Fields.Budget);
 
-            if ((currency != null && currency.Id != baseCurrency.Id) ||
+            if ((currency != null && (currency.LogicalName != CrmConstants.Tables.Currency || currency.Id != baseCurrency.Id)) ||
                 (budget != null && currency == null))
             {
                 throw CrmExeption.Create(
@@ -335,7 +362,10 @@ namespace vn_crm.s.CustomApi
             Entity newAccount =
                 QualificationData.BuildAccount(savedLead, owner, baseCurrency);
 
+            newAccount.Id = qualification.GetCreatedRecordId(plugin.Context, CrmConstants.Tables.Account);
             Guid accountId = service.Create(newAccount);
+            if (accountId != newAccount.Id)
+                throw CrmExeption.Create("CRM006", "The created Account identity is inconsistent.", plugin.Context.CorrelationId);
 
             return new EntityReference(CrmConstants.Tables.Account, accountId);
         }
@@ -383,12 +413,15 @@ namespace vn_crm.s.CustomApi
             Entity newContact =
                 QualificationData.BuildContact(savedLead, account, owner);
 
+            newContact.Id = qualification.GetCreatedRecordId(plugin.Context, CrmConstants.Tables.Contact);
             Guid contactId = service.Create(newContact);
+            if (contactId != newContact.Id)
+                throw CrmExeption.Create("CRM006", "The created Contact identity is inconsistent.", plugin.Context.CorrelationId);
 
             return new EntityReference(CrmConstants.Tables.Contact, contactId);
         }
 
-        private static void RequireActiveCustomer(PluginContext plugin, Entity customer)
+        internal static void RequireActiveCustomer(PluginContext plugin, Entity customer)
         {
             OptionSetValue state =
                 customer.GetAttributeValue<OptionSetValue>(CrmConstants.Fields.StateCode);
@@ -421,7 +454,7 @@ namespace vn_crm.s.CustomApi
                        == CrmConstants.LeadStatus.Qualified;
         }
 
-        private static void ReturnExistingQualification(PluginContext plugin, Entity lead)
+        private static void ReturnExistingQualification(PluginContext plugin, Entity lead, Guid? accountId, Guid? contactId)
         {
             EntityReference account =
                 lead.GetAttributeValue<EntityReference>(CrmConstants.Fields.Account);
@@ -474,6 +507,15 @@ namespace vn_crm.s.CustomApi
                 throw CrmExeption.Create(
                     "CRM005",
                     "The saved qualification result is inconsistent.",
+                    plugin.Context.CorrelationId);
+            }
+
+            if ((accountId.HasValue && accountId.Value != account.Id) ||
+                (contactId.HasValue && contactId.Value != contact.Id))
+            {
+                throw CrmExeption.Create(
+                    "CRM003",
+                    "The selected customer does not match the saved qualification.",
                     plugin.Context.CorrelationId);
             }
 

@@ -134,6 +134,7 @@
             public const string Contact = "vn_contact";
             public const string Opportunity = Tables.Opportunity;
             public const string QualifiedOn = "vn_qualifiedon";
+            public const string TimeZoneRuleVersionNumber ="timezoneruleversionnumber";
             public const string DisqualifiedOn = "vn_disqualifiedon";
             public const string FirstName = "vn_firstname";
             public const string LastName = "vn_lastname";
@@ -151,6 +152,7 @@
             public const string OwningBusinessUnit = "owningbusinessunit";
             public const string TransactionCurrencyId = "transactioncurrencyid";
             public const string LeadId = "vn_leadid";
+            public const string OpportunityId = "vn_opportunityid";
             public const string LastProgressOn = "vn_lastprogresson";
             public const string Stage = "vn_stage";
             public const string BaseCurrencyId = "basecurrencyid";
@@ -220,6 +222,8 @@
             public const string Delete = "Delete";
             public const string Associate = "Associate";
             public const string Disassociate = "Disassociate";
+            public const string SetState = "SetState";
+            public const string SetStateDynamicEntity = "SetStateDynamicEntity";
         }
 
         public static class Parameters

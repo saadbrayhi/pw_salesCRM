@@ -181,7 +181,7 @@ namespace vn_crm.s.Plugins
                 ValidateParties(plugin, effective, "to", 2, isCreate || target.Contains("to"));
             }
         }
-
+        
         private static void ValidateDates(IPluginExecutionContext context, Entity activity)
         {
             DateTime? scheduledEnd = activity.GetAttributeValue<DateTime?>(ScheduledEnd);

@@ -8,6 +8,24 @@ namespace vn_crm.s.Domain
 {
     internal static class LeadRules
     {
+        private const int LegacyActiveStatus = 1;
+
+        public static bool IsLegacyActiveStatus(int stateCode, int statusReason)
+        {
+            return stateCode == CrmConstants.RecordState.Active && statusReason == LegacyActiveStatus;
+        }
+
+        public static void ValidateLegacyNewDestination(int stateCode, int statusReason, Guid correlationId)
+        {
+            if (stateCode != CrmConstants.RecordState.Active || statusReason != CrmConstants.LeadStatus.New)
+            {
+                throw CrmExeption.Create(
+                    "CRM005",
+                    "A legacy Active Lead must be saved as Active/New before changing its status.",
+                    correlationId);
+            }
+        }
+
         // BR01 - Capture and ordinary Open Lead validation
         public static void ValidateOpenFields(string topic, string lastName, int? source, int? rating, string email, string phone, DateTime? nextFollowUpDate, decimal? budget, Guid correlationId)
         {

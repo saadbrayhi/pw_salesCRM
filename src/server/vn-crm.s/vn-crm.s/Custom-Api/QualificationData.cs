@@ -1,4 +1,6 @@
 using System;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Xrm.Sdk;
 using vn_crm.s.Common;
 using vn_crm.s.Domain;
@@ -30,11 +32,11 @@ namespace vn_crm.s.CustomApi
             return lead;
         }
 
-        public static QualificationData ReadFirstAttempt(IPluginExecutionContext context)
+        public static QualificationData ReadFirstAttempt(IPluginExecutionContext context, EntityReference lead,
+            Guid? accountId, Guid? contactId)
         {
             Guid correlationId = context.CorrelationId;
             ParameterCollection parameters = context.InputParameters;
-            EntityReference lead = ReadBoundLead(context);
 
             string name = parameters.Contains(CrmConstants.Parameters.OpportunityName)
                 ? parameters[CrmConstants.Parameters.OpportunityName] as string : null;
@@ -62,17 +64,6 @@ namespace vn_crm.s.CustomApi
 
             string expectedVersion = TransactionCoordinator.NormalizeRowVersion(suppliedVersion, correlationId);
 
-            Guid? accountId = ReadOptionalGuid(parameters, CrmConstants.Parameters.ExistingAccountId, correlationId);
-            Guid? contactId = ReadOptionalGuid(parameters, CrmConstants.Parameters.ExistingContactId, correlationId);
-
-            if (!accountId.HasValue && contactId.HasValue)
-            {
-                throw CrmExeption.Create(
-                    "CRM003",
-                    "Select an Account when reusing an existing Contact.",
-                    correlationId);
-            }
-
             return new QualificationData
             {
                 Lead = lead,
@@ -84,11 +75,38 @@ namespace vn_crm.s.CustomApi
             };
         }
 
-        private static Guid? ReadOptionalGuid(ParameterCollection parameters, string parameterName, Guid correlationId)
+        public static void ReadCustomerSelection(ParameterCollection parameters, Guid correlationId, ITracingService tracing,
+            out Guid? accountId, out Guid? contactId)
         {
-            if (!parameters.Contains(parameterName)) return null;
+            accountId = ReadOptionalGuid(parameters, CrmConstants.Parameters.ExistingAccountId, correlationId, tracing);
+            contactId = ReadOptionalGuid(parameters, CrmConstants.Parameters.ExistingContactId, correlationId, tracing);
 
-            if (!(parameters[parameterName] is Guid recordId) || recordId == Guid.Empty)
+            if (!accountId.HasValue && contactId.HasValue)
+                throw CrmExeption.Create("CRM003", "Select an Account when reusing an existing Contact.", correlationId);
+        }
+
+        private static Guid? ReadOptionalGuid(ParameterCollection parameters, string parameterName, Guid correlationId,
+            ITracingService tracing)
+        {
+            bool present = parameters.TryGetValue(parameterName, out object value);
+            string shape = !present ? "absent" : value == null ? "null" :
+                value is Guid id ? (id == Guid.Empty ? "empty Guid" : "Guid supplied") : value.GetType().Name;
+            tracing?.Trace("EXT10 optional parameter {0}: {1}. CorrelationId: {2}", parameterName, shape, correlationId);
+
+            if (value == null)
+                return null;
+
+#if EXT10_DEV_EMPTY_GUID_COMPATIBILITY
+            // DEV deviation from BRD §7.1. Dataverse binds omitted and null GUIDs as Guid.Empty.
+            if (value is Guid optionalId && optionalId == Guid.Empty)
+            {
+                tracing?.Trace("EXT10 DEV compatibility treats {0} as absent. CorrelationId: {1}",
+                    parameterName, correlationId);
+                return null;
+            }
+#endif
+
+            if (!(value is Guid recordId) || recordId == Guid.Empty)
             {
                 throw CrmExeption.Create(
                     "CRM003",
@@ -98,7 +116,7 @@ namespace vn_crm.s.CustomApi
 
             return recordId;
         }
-        public void ValidateFirstAttemptLead(Entity savedLead, Guid correlationId)
+        public void ValidateFirstAttemptLead(Entity savedLead, Guid correlationId, bool validateRowVersion = true)
         {
             if (savedLead == null || savedLead.LogicalName != CrmConstants.Tables.Lead || savedLead.Id != Lead.Id)
             {
@@ -118,8 +136,8 @@ namespace vn_crm.s.CustomApi
                     "Lead lifecycle state is unavailable.",
                     correlationId);
             }
-            TransactionCoordinator.ValidateRowVersion(
-                savedLead, ExpectedRowVersion, correlationId);
+            if (validateRowVersion)
+                TransactionCoordinator.ValidateRowVersion(savedLead, ExpectedRowVersion, correlationId);
 
             LeadRules.ValidateOpenFields(
                 savedLead.GetAttributeValue<string>(CrmConstants.Fields.Name),
@@ -190,8 +208,24 @@ namespace vn_crm.s.CustomApi
             return contact;
         }
 
+        public Guid GetCreatedRecordId(IPluginExecutionContext root, string table)
+        {
+            if (root.OrganizationId == Guid.Empty || root.CorrelationId == Guid.Empty)
+                throw CrmExeption.Create("CRM006", "EXT10 invocation identity is unavailable.", root.CorrelationId);
+
+            // This identifies an expected record. It never proves authorization.
+            string key = $"EXT10:v1:{root.OrganizationId:N}:{root.CorrelationId:N}:{Lead.Id:N}:{table}";
+            using (SHA256 hash = SHA256.Create())
+            {
+                byte[] digest = hash.ComputeHash(Encoding.UTF8.GetBytes(key));
+                byte[] id = new byte[16];
+                Array.Copy(digest, id, id.Length);
+                return new Guid(id);
+            }
+        }
+
         public Entity BuildOpportunity(Entity savedLead, EntityReference account, EntityReference contact,
-            EntityReference owner, EntityReference baseCurrency, DateTime utcNow, Guid correlationId)
+            EntityReference owner, EntityReference baseCurrency, Guid correlationId)
         {
             Entity opportunity = new Entity(CrmConstants.Tables.Opportunity)
             {
@@ -217,9 +251,7 @@ namespace vn_crm.s.CustomApi
                 [CrmConstants.Fields.ExpectedCloseDate] = ExpectedCloseDate,
                 [CrmConstants.Fields.Total] = new Money(0m),
                 [CrmConstants.Fields.MaxDiscount] = 0m,
-                [CrmConstants.Fields.CommandSequence] = 0,
-                [CrmConstants.Fields.LastProgressOn] = utcNow,
-                [CrmConstants.Fields.StageEnteredOn] = utcNow
+                [CrmConstants.Fields.CommandSequence] = 0
             };
 
             CopyIfPresent(savedLead, CrmConstants.Fields.Need, opportunity, CrmConstants.Fields.Need);

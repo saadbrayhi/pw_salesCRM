@@ -25,8 +25,13 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Adjacent forward transitions
         public static int GetNextStage(int currentStage, Guid correlationId)
+        {
+            return FindNextStage(currentStage) ??
+                throw CrmExeption.Create("CRM006", "No further stage advancement is allowed.", correlationId);
+        }
+
+        internal static int? FindNextStage(int currentStage)
         {
             switch (currentStage)
             {
@@ -40,10 +45,7 @@ namespace vn_crm.s.Domain
                     return CrmConstants.OpportunityStage.Close;
 
                 default:
-                    throw CrmExeption.Create(
-                        "CRM006",
-                        "No further stage advancement is allowed.",
-                        correlationId);
+                    return null;
             }
         }
 

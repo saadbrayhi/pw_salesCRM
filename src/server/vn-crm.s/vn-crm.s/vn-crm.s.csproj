@@ -30,6 +30,11 @@
     <ErrorReport>prompt</ErrorReport>
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' And '$(EnableExt10DevGuidCompatibility)' == 'true' ">
+    <DefineConstants>$(DefineConstants);EXT10_DEV_EMPTY_GUID_COMPATIBILITY;EXT11_DEV_BPF_DIAGNOSTICS</DefineConstants>
+    <OutputPath>bin\Release\DevQualificationCompatibility\</OutputPath>
+    <IntermediateOutputPath>obj\Release\DevQualificationCompatibility\</IntermediateOutputPath>
+  </PropertyGroup>
   <ItemGroup>
     <Reference Include="Microsoft.Bcl.AsyncInterfaces, Version=8.0.0.0, Culture=neutral, PublicKeyToken=cc7b13ffcd2ddd51, processorArchitecture=MSIL">
       <HintPath>..\packages\Microsoft.Bcl.AsyncInterfaces.8.0.0\lib\net462\Microsoft.Bcl.AsyncInterfaces.dll</HintPath>
@@ -102,6 +107,9 @@
     <Compile Include="Domain\RiskRules.cs" />
     <Compile Include="Infrastructure\TransactionCoordinator.cs" />
     <Compile Include="Security\ProtectedOperationScope.cs" />
+    <Compile Include="Security\NativeQualificationScope.cs" />
+    <Compile Include="Security\NativeTransitionScope.cs" />
+    <Compile Include="Security\NativeLineScope.cs" />
     <Compile Include="Security\CallerAuthorization.cs" />
     <Compile Include="Infrastructure\CrmConfiguration.cs" />
     <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />

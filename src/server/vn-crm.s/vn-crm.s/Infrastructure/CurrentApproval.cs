@@ -76,27 +76,16 @@ namespace vn_crm.s.Infrastructure
 
         public static bool InvalidateForLineChange(PluginContext plugin, Entity opportunity)
         {
-            EntityReference pointer = opportunity.GetAttributeValue<EntityReference>(Fields.CurrentApproval);
-            if (pointer == null)
-                return false;
-
             Guid correlationId = plugin.Context.CorrelationId;
-            if (pointer.LogicalName != Tables.ApprovalRequest || pointer.Id == Guid.Empty)
-                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
-
-            // Business users retain Request Read only. Check the saved current Request before using the scoped writer.
-            Entity request = plugin.Service.Retrieve(pointer.LogicalName, pointer.Id,
-                new ColumnSet(Fields.Result, Fields.Opportunity, Fields.OwnerId, Fields.OwningBusinessUnit));
-            if (!Matches(request, Fields.Opportunity, opportunity.ToEntityReference()) ||
-                !Matches(request, Fields.OwnerId, opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId)) ||
-                !Matches(request, Fields.OwningBusinessUnit, opportunity.GetAttributeValue<EntityReference>(Fields.OwningBusinessUnit)))
-                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
+            Entity request = ReadForLineChange(plugin.Service, opportunity, correlationId);
+            if (request == null)
+                return false;
 
             int result = request.GetAttributeValue<OptionSetValue>(Fields.Result)?.Value ?? -1;
             if (ApprovalRules.ShouldSupersede(result))
             {
                 Guid writer = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId);
-                Entity update = new Entity(pointer.LogicalName, pointer.Id)
+                Entity update = new Entity(Tables.ApprovalRequest, request.Id)
                 {
                     [Fields.Result] = new OptionSetValue(CrmConstants.ApprovalResult.Superseded)
                 };
@@ -109,6 +98,25 @@ namespace vn_crm.s.Infrastructure
             }
 
             return true;
+        }
+
+        internal static Entity ReadForLineChange(IOrganizationService caller, Entity opportunity, Guid correlationId)
+        {
+            EntityReference pointer = opportunity.GetAttributeValue<EntityReference>(Fields.CurrentApproval);
+            if (pointer == null)
+                return null;
+
+            if (pointer.LogicalName != Tables.ApprovalRequest || pointer.Id == Guid.Empty)
+                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
+
+            Entity request = caller.Retrieve(pointer.LogicalName, pointer.Id,
+                new ColumnSet(Fields.Result, Fields.Opportunity, Fields.OwnerId, Fields.OwningBusinessUnit));
+            if (request.Id != pointer.Id || request.LogicalName != pointer.LogicalName ||
+                !Matches(request, Fields.Opportunity, opportunity.ToEntityReference()) ||
+                !Matches(request, Fields.OwnerId, opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId)) ||
+                !Matches(request, Fields.OwningBusinessUnit, opportunity.GetAttributeValue<EntityReference>(Fields.OwningBusinessUnit)))
+                throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
+            return request;
         }
 
         private static bool Matches(Entity record, string field, EntityReference expected)
