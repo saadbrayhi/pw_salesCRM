@@ -1,9 +1,10 @@
-import {IInputs,IOutputs} from "./generated/ManifestTypes";
+
+import { IInputs, IOutputs } from "./generated/ManifestTypes";
 import * as React from "react";
+import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { DealHealthView } from "./DealHealthView";
 import { readPanelInputs } from "./pcfInput";
 import { MinuteClock } from "./minuteClock";
-
 
 export class DealHealthPanel implements
     ComponentFramework.ReactControl<IInputs, IOutputs> {
@@ -14,19 +15,27 @@ export class DealHealthPanel implements
         this.clock.start();
     }
 
-    public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
+    public updateView(
+        context: ComponentFramework.Context<IInputs>
+    ): React.ReactElement {
 
-        const panelInputs = readPanelInputs(
-            context.parameters
-        );
+        const panelInputs = readPanelInputs(context.parameters);
 
-        return React.createElement(
+        const view = React.createElement(
             DealHealthView,
             {
                 ...panelInputs,
                 subscribeClock: this.clock.subscribe
             }
         );
+
+        return context.fluentDesignLanguage?.tokenTheme
+            ? view
+            : React.createElement(
+                FluentProvider,
+                { theme: webLightTheme },
+                view
+            );
     }
 
     public getOutputs(): IOutputs {
