@@ -48,7 +48,7 @@ export function readPanelInputs(inputs: IInputs): PanelInputs {
             nextFollowupDate:
                 toDateOnly(inputs.nextFollowupDate?.raw),
 
-            stateCode: inputs.stateCode?.raw ?? null
+            stateCode: inputs.stateCode?.raw ?? null       
         },
 
         stage: stageLabel ?? "Not available",

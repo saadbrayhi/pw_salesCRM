@@ -125,3 +125,20 @@ test("Unsubscribe removes the listener", t => {
 
     clock.stop();
 });
+test("Direct state binding preserves record state", () => {
+    const cases = [
+        [0, 0],
+        [1, 1],
+        [null, null],
+        [undefined, null]
+    ];
+
+    for (const [raw, expected] of cases) {
+        assert.equal(
+            readPanelInputs({
+                stateCode: { raw }
+            }).facts.stateCode,
+            expected
+        );
+    }
+});
