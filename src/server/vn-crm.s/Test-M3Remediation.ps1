@@ -2462,6 +2462,77 @@ Test-Case 'Ordinary Opportunity saves accept a verified identity echo and preser
     Assert-True (-not $target.Contains('vn_lastprogresson'))
 }
 
+function New-OrdinaryDateUpdate($fixture, $version, $field = 'vn_nextfollowupdate') {
+    $context = New-OrdinaryOpportunityUpdate $fixture
+    $target = $context.InputParameters['Target']
+    $target.Attributes.Remove('vn_nextstep') | Out-Null
+    $target.Attributes[$field] = [datetime]::UtcNow.Date.AddDays(10)
+    $target.Attributes['timezoneruleversionnumber'] = $version
+    return $context
+}
+
+Test-Case 'Ordinary Develop date saves strip native metadata and preserve BR29 progress' {
+    foreach ($field in 'vn_nextfollowupdate', 'vn_expectedclosedate', 'vn_buyingtargetdate') {
+        $fixture = New-TransitionFixture
+        $fixture.Opportunity.Attributes['vn_stage'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000001)
+        $fixture.Opportunity.Attributes[$field] = [datetime]::UtcNow.Date.AddDays(4)
+        $context = New-OrdinaryDateUpdate $fixture 0 $field
+        $target = $context.InputParameters['Target']
+        $date = $target.Attributes[$field]
+        Invoke-NativeQualificationGuard $fixture $context
+        Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Attributes[$field] -eq $date)
+        Assert-True ($target.Contains('vn_lastprogresson') -eq ($field -ne 'vn_buyingtargetdate'))
+    }
+}
+
+Test-Case 'Unchanged follow-up with native metadata does not refresh progress' {
+    $fixture = New-TransitionFixture
+    foreach ($version in -1, [int]::MaxValue) {
+        $context = New-OrdinaryDateUpdate $fixture $version
+        $target = $context.InputParameters['Target']
+        $fixture.Opportunity.Attributes['vn_nextfollowupdate'] = $target.Attributes['vn_nextfollowupdate']
+        Invoke-NativeQualificationGuard $fixture $context
+        Assert-True (!$target.Contains('timezoneruleversionnumber') -and !$target.Contains('vn_lastprogresson'))
+    }
+}
+
+Test-Case 'Ordinary dates reject invalid timezone versions' {
+    $fixture = New-TransitionFixture
+    foreach ($version in $null, '0', 0L, $false, -2, [int]::MinValue, 2147483648L) {
+        $context = New-OrdinaryDateUpdate $fixture $version
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Timezone echo requires an ordinary typed date' {
+    $fixture = New-TransitionFixture
+    foreach ($field in 'vn_name', 'vn_nextfollowupdate', 'vn_expectedclosedate') {
+        $context = New-OrdinaryDateUpdate $fixture 0
+        $target = $context.InputParameters['Target']
+        $target.Attributes.Remove('vn_nextfollowupdate') | Out-Null
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+        $target.Attributes[$field] = if ($field -eq 'vn_nextfollowupdate') { $null } else { 'text' }
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Date echoes cannot authorize protected fields or reassignment' {
+    $fixture = New-TransitionFixture
+    foreach ($field in 'vn_stage','statecode','statuscode','ownerid','owningbusinessunit','vn_probability','vn_total','vn_lastprogresson','vn_commandsequence') {
+        $context = New-OrdinaryDateUpdate $fixture 0
+        $context.InputParameters['Target'].Attributes[$field] = $fixture.Opportunity.Attributes[$field]
+        $code = if ($field -in 'ownerid','owningbusinessunit') { 'CRM018' } else { 'CRM006' }
+        Assert-CrmError $code { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Closed Opportunity rejects ordinary date with native metadata' {
+    $fixture = New-TransitionFixture
+    $fixture.Opportunity.Attributes['statecode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(1)
+    $context = New-OrdinaryDateUpdate $fixture 0
+    Assert-CrmError 'CRM006.*Closed Opportunities' { Invoke-NativeQualificationGuard $fixture $context }
+}
+
 Test-Case 'Ordinary Opportunity saves reject forged, malformed and unexpected identities and protected fields' {
     $fixture = New-TransitionFixture
     $context = New-OrdinaryOpportunityUpdate $fixture

@@ -408,6 +408,17 @@ namespace vn_crm.s.Plugins
                     "Closed Opportunities cannot be modified.",
                     context.CorrelationId);
             }
+
+            // Dataverse can echo the timezone version during an ordinary date save.
+            if (target.Contains(CrmConstants.Fields.TimeZoneRuleVersionNumber))
+            {
+                bool hasDate = target.Attributes.TryGetValue(CrmConstants.Fields.NextFollowUpDate, out object followUp) && followUp is DateTime ||
+                    target.Attributes.TryGetValue(CrmConstants.Fields.ExpectedCloseDate, out object close) && close is DateTime ||
+                    target.Attributes.TryGetValue(CrmConstants.Fields.BuyingTargetDate, out object buying) && buying is DateTime;
+                if (!hasDate || !ProtectedOperationScope.TryNormalizeTimeZoneRuleVersionEcho(target))
+                    RejectProtectedWrite(context, "CRM006");
+            }
+
             foreach (string attribute in target.Attributes.Keys)
             {
                 if (attribute == CrmConstants.Fields.OpportunityId)

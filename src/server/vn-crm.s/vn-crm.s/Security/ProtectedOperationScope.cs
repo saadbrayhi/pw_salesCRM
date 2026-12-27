@@ -899,7 +899,7 @@ namespace vn_crm.s.Security
                 DenyProtectedWrite(context, tracing, "EXT10 Lead Update timezoneruleversionnumber has an invalid type or range");
         }
 
-        private static bool TryNormalizeTimeZoneRuleVersionEcho(Entity payload)
+        internal static bool TryNormalizeTimeZoneRuleVersionEcho(Entity payload)
         {
             if (!payload.Attributes.TryGetValue(Fields.TimeZoneRuleVersionNumber, out object echo))
                 return true;
