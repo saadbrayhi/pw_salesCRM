@@ -287,6 +287,18 @@ namespace vn_crm.s.Plugins
             if (!legacyActive)
                 LeadRules.ValidateOpenState(previousState, previousStatus, correlationId);
 
+            int nextState = RequireChoice(effectiveRecord, CrmConstants.Fields.StateCode, context);
+            if (target.Contains(CrmConstants.Fields.TimeZoneRuleVersionNumber))
+            {
+                // Explicit null clears a date. BR01 still requires a follow-up on the merged Open Lead.
+                bool hasFollowUp = target.Attributes.TryGetValue(CrmConstants.Fields.NextFollowUpDate, out object followUp);
+                bool hasBuyingTarget = target.Attributes.TryGetValue(CrmConstants.Fields.BuyingTargetDate, out object buying);
+                if (legacyActive || nextState != CrmConstants.RecordState.Active || (!hasFollowUp && !hasBuyingTarget) ||
+                    (followUp != null && !(followUp is DateTime)) || (buying != null && !(buying is DateTime)) ||
+                    !ProtectedOperationScope.TryNormalizeTimeZoneRuleVersionEcho(target))
+                    RejectProtectedWrite(context, "CRM005");
+            }
+
             foreach (string attribute in target.Attributes.Keys)
             {
                 if (attribute == CrmConstants.Fields.LeadId)
@@ -313,7 +325,6 @@ namespace vn_crm.s.Plugins
 
             target.Attributes.Remove(CrmConstants.Fields.LeadId);
             ValidateBaseCurrency(plugin, effectiveRecord);
-            int nextState = RequireChoice(effectiveRecord, CrmConstants.Fields.StateCode, context);
             int nextStatus = RequireChoice(effectiveRecord, CrmConstants.Fields.StatusCode, context);
 
             // Legacy Active rows require an explicit correction before normal transitions.

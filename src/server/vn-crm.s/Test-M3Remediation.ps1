@@ -160,6 +160,99 @@ function Invoke-LeadGuard($probe) {
     $executeLeadGuard.Invoke($leadGuard, @($probe.PSObject.BaseObject))
 }
 
+Test-Case 'CA01 saves Next Step and Next Follow-up on New and Contacted Leads without persisting timezone metadata' {
+    foreach ($status in $newLeadStatus, $contactedLeadStatus) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $status
+        $target = $probe.Context.InputParameters['Target']
+        $date = [DateTime]::UtcNow.Date.AddDays(-1)
+        $target.Attributes['vn_nextstep'] = 'Call the prospect'
+        $target.Attributes['vn_nextfollowupdate'] = $date
+        $target.Attributes['timezoneruleversionnumber'] = [int]0
+        Invoke-LeadGuard $probe
+        Assert-True ($target.Attributes.Count -eq 2 -and !$target.Contains('timezoneruleversionnumber'))
+        Assert-True ($target.Attributes['vn_nextfollowupdate'] -eq $date -and $target.Attributes['vn_nextstep'] -eq 'Call the prospect')
+    }
+}
+Test-Case 'Ordinary Lead saves can set and clear the optional Buying Target Date' {
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $date = [DateTime]::UtcNow.Date.AddDays(3)
+    $target.Attributes['vn_buyingtargetdate'] = $date
+    $target.Attributes['timezoneruleversionnumber'] = [int]::MaxValue
+    Invoke-LeadGuard $probe
+    Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Attributes['vn_buyingtargetdate'] -eq $date)
+
+    # The exported Lead Update pre-image omits Buying Target Date.
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $target.Attributes['vn_buyingtargetdate'] = $null
+    $target.Attributes['timezoneruleversionnumber'] = [int]-1
+    Invoke-LeadGuard $probe
+    Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Contains('vn_buyingtargetdate'))
+    Assert-True ($null -eq $target.Attributes['vn_buyingtargetdate'])
+}
+Test-Case 'Open Lead follow-up remains required with and without a timezone echo' {
+    foreach ($echo in $false, $true) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = $null
+        if ($echo) { $target.Attributes['timezoneruleversionnumber'] = 0 }
+        Assert-CrmError 'CRM001.*follow-up' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Lead date changes reject malformed timezone echoes' {
+    foreach ($echo in $null, '0', [long]0, $false, [decimal]0, -2, [int]::MinValue) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = $echo
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Ordinary Lead metadata requires a supported date save' {
+    foreach ($field in '', 'vn_nextstep', 'vn_nextfollowupdate', 'vn_buyingtargetdate', 'vn_qualifiedon') {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        if ($field -eq 'vn_qualifiedon') { $target.Attributes[$field] = [DateTime]::UtcNow }
+        elseif ($field) {
+            $target.Attributes[$field] = 'text'
+            if ($field -eq 'vn_buyingtargetdate') { $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date }
+        }
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Lead date echoes cannot authorize ownership changes, protected links or qualification' {
+    foreach ($field in 'ownerid', 'owningbusinessunit', 'vn_opportunity', 'vn_qualifiedon', 'statuscode') {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        $target.Attributes[$field] = [Microsoft.Xrm.Sdk.EntityReference]::new('systemuser', [Guid]::NewGuid())
+        if ($field -eq 'vn_qualifiedon') { $target.Attributes[$field] = [DateTime]::UtcNow }
+        if ($field -eq 'statuscode') { $target.Attributes[$field] = [Microsoft.Xrm.Sdk.OptionSetValue]::new($qualifiedLeadStatus) }
+        $code = if ($field -in 'ownerid', 'owningbusinessunit') { 'CRM018' } else { 'CRM005' }
+        Assert-CrmError $code { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Closed and uncorrected legacy Leads reject ordinary date saves with timezone echoes' {
+    foreach ($status in 1, $qualifiedLeadStatus, 100000003) {
+        $state = if ($status -eq 1) { 0 } else { 1 }
+        $probe = New-LegacyLeadUpdateProbe -PreviousState $state -PreviousStatus $status
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'A date echo does not waive Contacted Next Step validation' {
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $target.Attributes['statuscode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new($contactedLeadStatus)
+    $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+    $target.Attributes['timezoneruleversionnumber'] = 0
+    Assert-CrmError 'CRM001.*Next Step' { Invoke-LeadGuard $probe }
+}
 Test-Case 'A legacy Lead accepts a status-only correction using the actual caller' {
     $probe = New-LegacyLeadUpdateProbe
     $target = $probe.Context.InputParameters['Target']
