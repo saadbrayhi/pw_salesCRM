@@ -1,6 +1,6 @@
 # VNEXT Sales CRM
 
-A structured Sales CRM built on Microsoft Power Platform and Dataverse, designed to manage the complete sales lifecycle through lead qualification, opportunity management, product pricing, customer relationships, and approval workflows.
+A Sales CRM built on Microsoft Power Platform and Dataverse for lead qualification, opportunity management, product pricing, customer relationships, and sales activities. The roadmap includes approval workflows.
 
 Developed as part of the **VNEXT Technologies 2026 Power Platform Internship**, following the official CRM Business Requirements Document and Software Requirements Specification (BRD/SRS v1.4.2).
 
@@ -20,13 +20,15 @@ Developed as part of the **VNEXT Technologies 2026 Power Platform Internship**, 
 | Microsoft Power Platform | Application platform |
 | Microsoft Dataverse | Data management, security, and transactions |
 | Model-driven Power Apps | CRM user interface |
-| C# / .NET Framework | Server-side business logic |
+| C# / .NET Framework 4.8 | Synchronous plug-ins and Custom APIs |
 | Dataverse SDK | Server-side data operations |
 | Dataverse Plug-ins | Validation and business rule enforcement |
 | Custom APIs | Controlled business operations |
 | JavaScript | Client-side command handlers |
 | Power Automate | Planned workflow automation and notifications |
-| TypeScript / PCF | Planned custom UI components |
+| TypeScript, React 16 and Fluent UI 9 | Virtual PCF control on the Opportunity Summary |
+| TypeScript, React 19 and Vite | Sales Rep Workbench Code App using the Power Apps SDK |
+| Node.js and npm | Client builds, linting and regression tests |
 | Power Platform CLI | Environment and solution management |
 | Git / GitHub | Source control and collaboration |
 
@@ -38,9 +40,9 @@ The application follows a layered architecture that separates presentation, busi
 
 The model-driven application provides forms, views, dashboards, charts, business process flows, and custom command-bar actions.
 
-JavaScript web resources handle user interactions and will invoke the corresponding Dataverse Custom APIs as server operations become available.
+[Model-driven web resources](src/client/webresources/README.md) invoke EXT10–EXT12 for protected operations. **PCF01 DealHealthPanel** reads bound Opportunity fields on the Summary form and explains BR30 deal risk. The [Sales Rep Workbench](src/client/code-apps/SalesRepWorkbench/README.md) has two screens. **CA01 Today** shows the signed-in rep’s due work and at-risk or closing deals. **CA02 Qualify** checks saved Lead readiness and calls the same EXT10 action through the generated Power Apps service.
 
-The client is not considered an authoritative security or business validation boundary.
+Dataverse enforces record access. Server plug-ins and Custom APIs enforce business validation, authorization, and protected writes.
 
 ### Server Layer
 
@@ -68,39 +70,19 @@ The primary business entities include Lead, Opportunity, Account, Contact, Produ
 ## Repository Structure
 
 ```text
-pw_salesCRM/
-│
-├── docs/
-│   └── requirements/
-│
-├── solutions/
-│   └── README.md
-│
-├── src/
-│   ├── client/
-│   │   └── webresources/
-│   │       ├── README.md
-│   │       └── vn_commands.js
-│   │
-│   └── server/
-│       └── vn-crm.s/
-│           ├── vn-crm.s.slnx
-│           │
-│           └── vn-crm.s/
-│               ├── Common/
-│               ├── Custom-Api/
-│               ├── Domain/
-│               ├── Infrastructure/
-│               ├── Plugins/
-│               ├── Security/
-│               ├── Properties/
-│               ├── app.config
-│               ├── packages.config
-│               └── vn-crm.s.csproj
-│
-├── .env.example
-├── .gitignore
-└── README.md
+docs/
+  requirements/                       Local BRD/SRS material and requirements register
+  m3-technical-review.md              M3 engineering and verification history
+  m4-technical-review.md              M4 implementation and acceptance evidence
+solutions/
+  export/                             Reviewed Dataverse solution snapshots
+  README.md                           Packaging and export workflow
+src/
+  client/
+    webresources/                     Model-driven command JavaScript and input dialog
+    pcf/DealHealthPanel/              PCF01 control, manifest and tests
+    code-apps/SalesRepWorkbench/      CA01/CA02 app, generated services and tests
+  server/vn-crm.s/                    Server solution, source and regression harness
 ```
 
 The repository maintains application source code and development configuration. Power Platform configuration is maintained within the Dataverse solution and distributed through reviewed solution exports.
@@ -133,7 +115,7 @@ Root Business Unit
 - **Platform Administrator:** Environment configuration and technical administration.
 - **Automation Worker:** A controlled automation identity with scoped responsibilities, planned for server-side and automation operations.
 
-Server-side authorization will supplement native Dataverse privileges for protected business operations.
+Server-side authorization supplements native Dataverse privileges on protected operations. The signed-in identity and the Lead’s owner are checked separately during qualification.
 
 ## Server-Side Business Operations
 
@@ -156,7 +138,7 @@ The backend implementation follows the official BRD/SRS extension contracts.
 | EXT12 | `vn_EditOpportunityLine` | Controlled opportunity line operations |
 | EXT13 | `vn_ManageDealApproval` | Approval lifecycle management |
 
-These components represent the target server architecture and are implemented incrementally according to the project milestones.
+PL01–PL03 and EXT10–EXT12 are implemented. EXT13 is the planned M5 approval API. See the [M3 technical review](docs/m3-technical-review.md) for registration and security details.
 
 ## Development Setup
 
@@ -164,7 +146,8 @@ These components represent the target server architecture and are implemented in
 
 - Microsoft Power Platform environment with Dataverse
 - Visual Studio or Visual Studio Code
-- Compatible .NET Framework targeting pack
+- .NET Framework 4.8 targeting pack and Visual Studio MSBuild with `.slnx` support
+- Node.js 24 and npm for the Workbench regression harness
 - NuGet package management
 - Power Platform CLI
 - Plugin Registration Tool
@@ -179,15 +162,17 @@ cd pw_salesCRM
 
 ### Backend Development
 
-Open the server solution:
+Open [vn-crm.s.slnx](src/server/vn-crm.s/vn-crm.s.slnx) and restore its NuGet dependencies. Use the existing local signing key. Run from the repository root with MSBuild on PATH.
 
-```text
-src/server/vn-crm.s/vn-crm.s.slnx
+```powershell
+MSBuild src/server/vn-crm.s/vn-crm.s.slnx /t:Rebuild /p:Configuration=Release /p:EnableProjectDataOnBuild=false
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File src/server/vn-crm.s/Test-M3Remediation.ps1
+node --test src/client/webresources/vn_commands.test.js
 ```
 
-Restore the NuGet dependencies and build the C# project using Visual Studio or MSBuild.
+### M4 client development
 
-The compiled assembly will be registered in the authorized Dataverse development environment when the corresponding plug-ins are implemented and validated.
+Follow the [Workbench guide](src/client/code-apps/SalesRepWorkbench/README.md#local-development) for dependency installation, Power Apps Local Play, TypeScript, lint, build and tests. The [M4 review](docs/m4-technical-review.md#pcf01-dealhealthpanel) records the PCF bindings and build steps. See the [solution guide](solutions/README.md) for release packaging.
 
 ### Power Platform Authentication
 
@@ -235,21 +220,12 @@ chore: configure development dependencies
 
 ## Current Development Status
 
-| Component | Status |
+| Milestone | Status |
 |---|---|
-| Dataverse data model | Implemented |
-| Model-driven application | Implemented |
-| Forms, views, charts, and dashboards | Configured |
-| Business Process Flow | Configured |
-| Business units and security roles | Configured with initial access testing |
-| JavaScript command handlers | Initial placeholders implemented |
-| C# backend foundation | In progress |
-| Transactional plug-ins | Planned |
-| Custom API implementation | Planned |
-| Workflow automation | Planned |
-| Integration and acceptance testing | Pending |
-
-Current milestone: **M3 — Transactional CRM and Server-Side Business Logic.**
+| M1 and M2 | Dataverse model, business units, security roles and model-driven CRM are configured. |
+| M3 | PL01–PL03, EXT10–EXT12 and model-driven commands are implemented. Prior live and regression evidence is recorded in the [M3 review](docs/m3-technical-review.md). |
+| M4 | PCF01, CA01 and CA02 are implemented. The PCF was observed in the published DEV model-driven app. The main Workbench journeys passed DEV Local Play. The Workbench was published to crm.s. Entitlement and launch verification, an updated solution export, and final acceptance remain pending. |
+| M5 onward | Approval workflow, automation and later extensions are planned. |
 
 ## Engineering Principles
 
@@ -266,7 +242,7 @@ Current milestone: **M3 — Transactional CRM and Server-Side Business Logic.**
 
 The official VNEXT CRM BRD/SRS v1.4.2 serves as the authoritative reference for functional requirements, business rules, security privileges, extension contracts, and milestone acceptance criteria.
 
-Implementation decisions must remain consistent with these requirements.
+The PDFs are internal references supplied separately. The [requirements register](docs/requirements/official-requirements-register.json), [M3 technical review](docs/m3-technical-review.md) and [M4 technical review](docs/m4-technical-review.md) record implementation scope and evidence.
 
 ## Author
 
