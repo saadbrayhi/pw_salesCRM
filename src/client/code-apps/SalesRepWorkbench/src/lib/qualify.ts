@@ -2,17 +2,19 @@ import type { IGetAllOptions } from '../generated/models/CommonModels'
 import type { Vn_leads } from '../generated/models/Vn_leadsModel'
 import type { Vn_QualifyLeadService } from '../generated/services/Vn_QualifyLeadService'
 import type { Vn_opportunities } from '../generated/models/Vn_opportunitiesModel'
-import { calendar, failure } from './today.ts'
+import { calendar, failure, validId } from './today.ts'
 
 type Version = { '@odata.etag'?: unknown; versionnumber?: unknown }
-export type Snapshot = Pick<Vn_leads,
-  'vn_leadid' | 'statecode' | 'statuscode' | 'vn_name' | 'vn_companyname' |
-  'vn_lastname' | 'vn_source' | 'vn_rating' | 'vn_email' | 'vn_phone' | 'vn_need' | 'vn_nextstep' |
-  'vn_nextfollowupdate' | 'vn_budget' | '_vn_account_value' | '_vn_contact_value' | '_vn_opportunity_value'
-> & Version
+export const assessmentFields = [
+  'vn_leadid', 'statecode', 'statuscode', 'vn_name', 'vn_companyname',
+  'vn_lastname', 'vn_source', 'vn_rating', 'vn_email', 'vn_phone', 'vn_need', 'vn_nextstep',
+  'vn_nextfollowupdate', 'vn_budget', '_vn_account_value', '_vn_contact_value', '_vn_opportunity_value',
+] satisfies (keyof Vn_leads)[]
+export type Snapshot = Pick<Vn_leads, typeof assessmentFields[number]> & Version
+
 export type Lookup = 'lead' | 'account' | 'contact'
 export type Choice = { id: string; label: string }
-export type Draft = {
+type Draft = {
   name: string
   date: string
   path: '' | 'reuse' | 'contact' | 'both'
@@ -24,11 +26,12 @@ export type FormValues = Draft & { accountLabel?: string; contactLabel?: string 
 
 export function editDraft(previous: FormValues, patch: Partial<FormValues>): FormValues {
   const next = { ...previous, confirmed: false, ...patch }
-  if (previous.path !== next.path) {
+  const pathChanged = previous.path !== next.path
+  if (pathChanged) {
     next.account = ''
     next.accountLabel = ''
   }
-  if (previous.path !== next.path || previous.account !== next.account) {
+  if (pathChanged || previous.account !== next.account) {
     next.contact = ''
     next.contactLabel = ''
   }
@@ -37,15 +40,11 @@ export function editDraft(previous: FormValues, patch: Partial<FormValues>): For
 
 export const emptyDraft: Draft = { name: '', date: '', path: '', account: '', contact: '', confirmed: false }
 type Action = typeof Vn_QualifyLeadService.vn_QualifyLead
-type Links = { account: string; contact: string; opportunity: string }
+export type Links = { account: string; contact: string; opportunity: string }
+export type QualificationResult = { kind: 'created' | 'existing' | 'verified'; ids: Links; correlation?: string }
 export type Outcome =
-  | { kind: 'created' | 'existing' | 'verified'; ids: Links; correlation?: string }
+  | QualificationResult
   | { kind: 'rejected' | 'stale' | 'uncertain' | 'blocked'; message: string }
-
-function validId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(value) &&
-    value !== '00000000-0000-0000-0000-000000000000'
-}
 
 // The SDK model types versionnumber as number, but the Web API can return a 64-bit string.
 export function versionOf(row: Version) {
@@ -133,13 +132,15 @@ export function savedResult(row: Snapshot) {
   return links(row._vn_account_value, row._vn_contact_value, row._vn_opportunity_value)
 }
 
-type SavedDeal = Pick<Vn_opportunities, 'vn_opportunityid' | '_vn_originatinglead_value' | '_vn_account_value' | '_vn_primarycontact_value'>
+type SavedDeal = Pick<Vn_opportunities,
+  'vn_opportunityid' | '_vn_originatinglead_value' | '_vn_account_value' | '_vn_primarycontact_value'
+>
 
 export async function readQualification(row: Snapshot, read: {
   account: (id: string) => Promise<{ accountid: string }>
   contact: (id: string) => Promise<{ contactid: string }>
   opportunity: (id: string) => Promise<SavedDeal>
-}) {
+}, expected?: Links) {
   const ids = savedResult(row)
   const [account, contact, deal] = await Promise.all([
     read.account(ids.account), read.contact(ids.contact), read.opportunity(ids.opportunity),
@@ -148,6 +149,11 @@ export async function readQualification(row: Snapshot, read: {
       deal.vn_opportunityid !== ids.opportunity || deal._vn_originatinglead_value !== row.vn_leadid ||
       deal._vn_account_value !== ids.account || deal._vn_primarycontact_value !== ids.contact) {
     throw new QualificationLinksError('Inconsistent qualification links.')
+  }
+  // After an action, a consistent saved conversion must also match the returned records.
+  const keys = ['account', 'contact', 'opportunity'] as const
+  if (expected && keys.some(key => ids[key].toLowerCase() !== expected[key].toLowerCase())) {
+    throw new QualificationLinksError('Qualification links do not match the action result.')
   }
   return ids
 }
@@ -168,24 +174,25 @@ function rejection(cause: unknown): Outcome {
   const status = 'status' in error ? Number(error.status) : 0
   const message = 'message' in error && typeof error.message === 'string' ? error.message : ''
   const code = message.match(/\bCRM\d{3}\b/)?.[0]
-  const rule = code ? code + ':' : ''
   const correlation = message.match(/Correlation ID:\s*([\da-f-]{36})/i)?.[1]
+  const prefix = code ? code + ': ' : ''
   const reference = correlation ? ' Correlation ID: ' + correlation : ''
-  if (rule === 'CRM021:' || rule === 'CRM005:' || status === 409 || status === 412) {
-    return { kind: 'stale', message: (rule ? rule + ' ' : '') + 'The Lead changed or closed. Refresh and review the saved values before resubmitting.' + reference }
+  if (code === 'CRM021' || code === 'CRM005' || status === 409 || status === 412) {
+    const detail = 'The Lead changed or closed. Refresh and review the saved values before resubmitting.'
+    return { kind: 'stale', message: prefix + detail + reference }
   }
   if (code || (status >= 400 && status < 500 && status !== 408)) {
     const reasons: Record<string, string> = {
-      'CRM001:': 'Review the required saved Lead fields.',
-      'CRM002:': 'Review the Contacted Lead, Opportunity name and UTC close date.',
-      'CRM003:': 'Check that the selected customers are active and accessible.',
-      'CRM004:': 'Choose a Contact belonging to the selected Account.',
-      'CRM006:': 'Access denied or protected operation. Verify your CRM permissions.',
-      'CRM008:': 'Check the Lead currency with your CRM administrator.',
-      'CRM018:': 'Check the Lead owner and authorized sales scope.',
+      'CRM001': 'Review the required saved Lead fields.',
+      'CRM002': 'Review the Contacted Lead, Opportunity name and UTC close date.',
+      'CRM003': 'Check that the selected customers are active and accessible.',
+      'CRM004': 'Choose a Contact belonging to the selected Account.',
+      'CRM006': 'Access denied or protected operation. Verify your CRM permissions.',
+      'CRM008': 'Check the Lead currency with your CRM administrator.',
+      'CRM018': 'Check the Lead owner and authorized sales scope.',
     }
-    const reason = code ? reasons[rule] ?? 'Qualification rejected. Review the Lead and permissions.' : failure(error)
-    return { kind: 'rejected', message: (rule ? rule + ' ' : '') + reason + reference }
+    const reason = code ? reasons[code] ?? 'Qualification rejected. Review the Lead and permissions.' : failure(error)
+    return { kind: 'rejected', message: prefix + reason + reference }
   }
   return { kind: 'uncertain', message: 'Outcome unknown. Check the saved Lead before trying again.' + reference }
 }

@@ -144,6 +144,5 @@ footer button { margin-top: .75rem }
   .section-title, article, footer { padding: 1rem }
   article, .deal, form, dl { grid-template-columns: minmax(0, 1fr) }
   .due { justify-items: start; display: flex; flex-wrap: wrap; align-items: center }
-  article > button { justify-self: start }
   label { min-width: 0 }
 }

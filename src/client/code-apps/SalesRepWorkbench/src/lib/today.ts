@@ -5,10 +5,17 @@ import type { Vn_opportunities } from '../generated/models/Vn_opportunitiesModel
 import type { Vn_leadsService } from '../generated/services/Vn_leadsService'
 
 export type Queue = 'leads' | 'tasks' | 'calls' | 'deals'
-export type Lead = Pick<Vn_leads, 'vn_leadid' | 'vn_name' | 'vn_nextstep' | 'vn_nextfollowupdate' | 'vn_rating' | 'statuscode' | 'statecode'>
+const leadFields = [
+  'vn_leadid', 'vn_name', 'vn_nextstep', 'vn_nextfollowupdate', 'vn_rating', 'statuscode', 'statecode'
+] satisfies (keyof Vn_leads)[]
+export type Lead = Pick<Vn_leads, typeof leadFields[number]>
 type DealFacts = Pick<Vn_opportunities, 'statecode' | 'vn_expectedclosedate' | 'vn_lastprogresson' | 'vn_nextfollowupdate'>
 const day = 86_400_000
 const guid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+export function validId(value: unknown): value is string {
+  return typeof value === 'string' && guid.test(value) && value !== '00000000-0000-0000-0000-000000000000'
+}
 
 export function boundaries(now: Date) {
   const date = (offset: number) => new Date(now.getTime() + offset * day).toISOString().slice(0, 10)
@@ -51,11 +58,9 @@ export function assess(deal: DealFacts, now: Date) {
   return { reasons, missing, soon: close >= today && close <= horizon }
 }
 
-const leadFields = ['vn_leadid', 'vn_name', 'vn_nextstep', 'vn_nextfollowupdate', 'vn_rating', 'statuscode', 'statecode'] satisfies (keyof Lead)[]
-
 export function queryFor(queue: Queue, user: string, now: Date): IGetAllOptions {
   const owner = user.replace(/^\{(.+)\}$/, '$1')
-  if (!guid.test(owner) || owner === '00000000-0000-0000-0000-000000000000') {
+  if (!validId(owner)) {
     throw new Error('Dataverse user identity is unavailable.')
   }
   const { today, tomorrow, stale, horizon } = boundaries(now)

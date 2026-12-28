@@ -74,5 +74,4 @@
 .qualify form [role] { margin-top: 1rem }
 @media (max-width: 800px) {
   .qualify .columns { grid-template-columns: minmax(0, 1fr) }
-  .qualify .actions, .qualify .heading { flex-wrap: wrap }
 }

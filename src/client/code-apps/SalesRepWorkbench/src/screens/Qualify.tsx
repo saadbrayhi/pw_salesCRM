@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import type { getCurrentUser } from '../lib/session'
+import type { User } from '../lib/session'
 import { Vn_leadsstatuscode, Vn_leadsvn_source, Vn_leadsvn_rating } from '../generated/models/Vn_leadsModel'
 import { calendar, failure, recordLink } from '../lib/today'
 import { inspectLead, qualifyLead, verifySaved } from '../lib/qualificationData'
 import {
-  QualificationLinksError, assessLead, editDraft, emptyDraft, submissionGate, versionOf, type Choice, type FormValues, type Outcome, type Snapshot,
+  QualificationLinksError, assessLead, editDraft, emptyDraft, submissionGate, versionOf,
+  type Choice, type FormValues, type Outcome, type QualificationResult, type Snapshot,
 } from '../lib/qualify'
 import RecordPicker from './RecordPicker'
 import './Qualify.css'
 
 type Props = {
-  user: Awaited<ReturnType<typeof getCurrentUser>>
+  user: User
   leadId: string
   choose: (id: string) => void
   back: () => void
@@ -36,7 +37,7 @@ function Assessment({ row, org }: { row: Snapshot; org?: string }) {
     'Next follow-up': calendar(row.vn_nextfollowupdate),
     'Business need': row.vn_need,
     'Next step': row.vn_nextstep,
-    'Budget': row.vn_budget,
+    Budget: row.vn_budget,
     'Row version': versionOf(row),
   }
   return <section className="assessment" aria-label="Saved Lead">
@@ -48,7 +49,7 @@ function Assessment({ row, org }: { row: Snapshot; org?: string }) {
   </section>
 }
 
-function Results({ result, org }: { result: Extract<Outcome, { ids: unknown }>; org?: string }) {
+function Results({ result, org }: { result: QualificationResult; org?: string }) {
   const records = [
     ['Opportunity', 'vn_opportunity', result.ids.opportunity],
     ['Account', 'account', result.ids.account],
@@ -56,12 +57,19 @@ function Results({ result, org }: { result: Extract<Outcome, { ids: unknown }>; 
   ]
   return <section className="result" role="status">
     <h2>{result.kind === 'created' ? 'Lead qualified' : 'Existing qualification found'}</h2>
-    {result.kind === 'verified' && <p>These are the verified saved links. This does not establish which request created them.</p>}
+    {result.kind === 'verified' && (
+      <p>These are the verified saved links. This does not establish which request created them.</p>
+    )}
     <dl>{records.map(([label, table, id]) => {
       const url = recordLink(org, table, id)
-      return <div key={table}><dt>{label}</dt><dd>{url
-        ? <a href={url} target="_blank" rel="noopener noreferrer">{id}<span className="sr"> Open {label} in CRM in a new tab</span></a>
-        : id}</dd></div>
+      return <div key={table}>
+        <dt>{label}</dt>
+        <dd>{url ? (
+          <a href={url} target="_blank" rel="noopener noreferrer">
+            {id}<span className="sr"> Open {label} in CRM in a new tab</span>
+          </a>
+        ) : id}</dd>
+      </div>
     })}</dl>
     {!org && <p>CRM links are unavailable in this session.</p>}
     {result.correlation && <p>Correlation ID: {result.correlation}</p>}
@@ -77,6 +85,7 @@ function Customer({ label, choice, clear }: { label: string; choice: Choice; cle
 
 function Customers({ values, change }: { values: FormValues; change: (changes: Partial<FormValues>) => void }) {
   const { path, account, contact } = values
+
   function setAccount(choice?: Choice) {
     change({ account: choice?.id ?? '', accountLabel: choice?.label })
   }
@@ -85,12 +94,14 @@ function Customers({ values, change }: { values: FormValues; change: (changes: P
     <fieldset className="paths">
       <legend>Customer selection</legend>
       {(Object.keys(paths) as (keyof typeof paths)[]).map(key =>
-        <label key={key}><input type="radio" name="customer" checked={path === key} required
-          onChange={() => change({ path: key })} />
-          {paths[key]}</label>)}
+        <label key={key}>
+          <input type="radio" name="customer" checked={path === key} required onChange={() => change({ path: key })} />
+          {paths[key]}
+        </label>)}
     </fieldset>
     {path && path !== 'both' && (account
-      ? <Customer label="Account" choice={{ id: account, label: values.accountLabel ?? '' }} clear={() => setAccount()} />
+      ? <Customer label="Account" choice={{ id: account, label: values.accountLabel ?? '' }}
+          clear={() => setAccount()} />
       : <RecordPicker kind="account" scope="" select={setAccount} />)}
     {path === 'reuse' && account && (contact
       ? <Customer label="Contact" choice={{ id: contact, label: values.contactLabel ?? '' }}
@@ -110,52 +121,62 @@ export default function Qualify({ user, leadId, choose, back }: Props) {
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [pending, setPending] = useState(!!leadId)
+
   const gate = useRef(submissionGate())
   const heading = useRef<HTMLHeadingElement>(null)
   const feedback = useRef<HTMLDivElement>(null)
 
   useEffect(() => { heading.current?.focus() }, [])
+
   useEffect(() => {
     if (error || result) feedback.current?.focus()
   }, [error, result])
+
   useEffect(() => {
     if (!leadId) return
+
     let active = true
+
     async function load() {
       const saved = await inspectLead(leadId, user.id)
       if (!active) return
+
       setRow(saved)
       setReadFailed(false)
+      setResult(undefined)
+
       if (saved.statuscode === 100000002) {
-        setResult(undefined)
         const ids = await verifySaved(saved)
         if (active) setResult({ kind: 'verified', ids })
       } else {
-        // A successful, fresh read permits a new explicit decision, never an automatic retry.
         gate.current = submissionGate()
-        setResult(undefined)
       }
     }
+
     load().catch(cause => {
-      if (active) {
-        setReadFailed(true)
-        const detail = cause instanceof Error && cause.message === 'Lead unavailable'
-          ? 'Lead unavailable. Check ownership and access in CRM.'
-          : cause instanceof QualificationLinksError
-            ? 'Linked records are incomplete or inconsistent. Open the Lead in CRM for review.'
-            : failure(cause)
-        setError('Saved values could not be verified. ' + detail)
-      }
+      if (!active) return
+      setReadFailed(true)
+      const detail = cause instanceof Error && cause.message === 'Lead unavailable'
+        ? 'Lead unavailable. Check ownership and access in CRM.'
+        : cause instanceof QualificationLinksError
+          ? 'Linked records are incomplete or inconsistent. Open the Lead in CRM for review.'
+          : failure(cause)
+      setError('Saved values could not be verified. ' + detail)
     }).finally(() => {
       if (active) setPending(false)
     })
+
     return () => { active = false }
   }, [leadId, user.id, revision])
+
+  function clearConfirmation() {
+    setValues(previous => ({ ...previous, confirmed: false }))
+  }
 
   function refresh() {
     setPending(true)
     setError('')
-    setValues(previous => ({ ...previous, confirmed: false }))
+    clearConfirmation()
     setRevision(previous => previous + 1)
   }
 
@@ -171,82 +192,161 @@ export default function Qualify({ user, leadId, choose, back }: Props) {
     : values.path === 'contact' ? 'Contact and Opportunity' : 'Opportunity'
   const ready = values.path === 'both' || (values.account && (values.path === 'contact' || values.contact))
   const qualified = row?.statuscode === 100000002
-  const frozen = busy || pending || !!locked || !!issues.length || readFailed
+  const frozen = busy || pending || !!locked || issues.length > 0 || readFailed
+  const showForm = row && !qualified && (!issues.length || values.path || values.name || values.date)
+  const reviewedOpen = revision > 0 && row?.statecode === 0 && !pending && !error && !result
+
+  async function readQualifiedAssessment(outcome: QualificationResult) {
+    setReadFailed(false)
+    setError('')
+
+    try {
+      const saved = await inspectLead(leadId, user.id)
+      // Keep the current assessment until the saved records agree with the action.
+      await verifySaved(saved, outcome.ids)
+      setRow(saved)
+    } catch {
+      setReadFailed(true)
+      setError(
+        'Qualification result is available, but saved Lead ' +
+        'details could not be verified. The assessment may be outdated.'
+      )
+    }
+  }
+
+  // Retry reading only. Never execute qualification again.
+  async function retryReadback() {
+    if (busy || !result || !('ids' in result)) return
+
+    setBusy(true)
+
+    try {
+      await readQualifiedAssessment(result)
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault()
+
     if (!row || frozen) return
+
     setBusy(true)
     setError('')
+
     try {
       const outcome = await gate.current(qualifyLead, row, values, new Date())
+
       if (outcome.kind === 'blocked') return
+
       setResult(outcome)
-      setValues(previous => ({ ...previous, confirmed: false }))
+      clearConfirmation()
+
+      if ('ids' in outcome) await readQualifiedAssessment(outcome)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Review the qualification inputs.')
+    } finally {
+      setBusy(false)
     }
-    setBusy(false)
   }
 
   const today = new Date().toISOString().slice(0, 10)
 
   return <main className="qualify">
     <div className="heading">
-      <div><h1 tabIndex={-1} ref={heading}>Qualify</h1><p>Convert a saved Contacted Lead into an Opportunity.</p></div>
+      <div>
+        <h1 tabIndex={-1} ref={heading}>Qualify</h1>
+        <p>Convert a saved Contacted Lead into an Opportunity.</p>
+      </div>
       <div className="actions">
         <button disabled={busy} onClick={back}>Back to Today</button>
         {leadId && <button disabled={busy} onClick={() => choose('')}>Choose another Lead</button>}
       </div>
     </div>
-    {!leadId ? <section className="panel">
-      <h2>My open Leads</h2>
-      <p>Choose a Lead to check its saved details, including follow-ups scheduled after today.</p>
-      <RecordPicker kind="lead" scope={user.id} select={item => choose(item.id)} />
-    </section> : <>
-      {pending && <p role="status">Checking saved Lead and qualification links…</p>}
-      {(error || result) && <div tabIndex={-1} ref={feedback} aria-label="Qualification feedback" role="group">
-        {error && <div role="alert">{error}</div>}
-        {result && 'message' in result && <div role="alert">{result.message}</div>}
-      </div>}
-      {!!revision && row && !pending && !error && !result && row.statecode === 0 &&
-        <p role="status">Lead still open at readback. Review the current values and confirm again before submitting.</p>}
-      <div className="columns">
-        {row && <Assessment row={row} org={user.orgUrl} />}
-        {result && 'ids' in result
-          ? <Results result={result} org={user.orgUrl} />
-          : <section className="panel">
-            {qualified && <p role="status">Already qualified. Verify the linked records before using the result.</p>}
-            {row && !qualified && issues.length > 0 && <div className="issues">
-              <h2>Before qualification</h2>
-              <p>Update these requirements on the saved Lead, then refresh.</p>
-              <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
-            </div>}
-            <button type="button" disabled={pending || busy} onClick={refresh}>
-              {locked || qualified || readFailed ? 'Check saved result' : 'Refresh Lead'}
-            </button>
-            {row && !qualified && (!issues.length || values.path || values.name || values.date) &&
-              <form onSubmit={submit} aria-label="Opportunity and customer">
-                <fieldset disabled={frozen}>
-                  <legend>Opportunity</legend>
-                  <label>Opportunity name
-                    <input required maxLength={200} value={values.name} onChange={e => change({ name: e.target.value })} />
-                  </label>
-                  <label>Expected close date · UTC
-                    <input type="date" required min={today} value={values.date} onChange={e => change({ date: e.target.value })} />
-                  </label>
-                  <Customers values={values} change={change} />
-                  {ready && <label className="confirmation">
-                    <input type="checkbox" required checked={values.confirmed}
-                      onChange={e => change({ confirmed: e.target.checked })} />
-                    I confirm creation of the {title} for this Lead.
-                  </label>}
-                  <button className="primary" disabled={!ready || !values.confirmed}>Qualify Lead</button>
-                </fieldset>
-                {busy && <p role="status">Submitting qualification…</p>}
-              </form>}
-          </section>}
-      </div>
-    </>}
+
+    {!leadId ? (
+      <section>
+        <h2>My open Leads</h2>
+        <p>Choose a Lead to check its saved details, including follow-ups scheduled after today.</p>
+        <RecordPicker kind="lead" scope={user.id} select={item => choose(item.id)} />
+      </section>
+    ) : (
+      <>
+        {pending && <p role="status">Checking saved Lead and qualification links…</p>}
+
+        {(error || result) && (
+          <div tabIndex={-1} ref={feedback} aria-label="Qualification feedback" role="group">
+            {error && <div role="alert">{error}</div>}
+            {result && 'message' in result && <div role="alert">{result.message}</div>}
+          </div>
+        )}
+
+        {reviewedOpen && (
+          <p role="status">
+            Lead still open at readback. Review the current values and confirm again before submitting.
+          </p>
+        )}
+
+        <div className="columns">
+          {row && <Assessment row={row} org={user.orgUrl} />}
+
+          {result && 'ids' in result ? (
+            <div>
+              <Results result={result} org={user.orgUrl} />
+              {busy && <p role="status">Checking saved Lead details…</p>}
+              {readFailed && (
+                <button type="button" disabled={busy} onClick={retryReadback}>Retry readback</button>
+              )}
+            </div>
+          ) : (
+            <section>
+              {qualified && <p role="status">Already qualified. Verify the linked records before using the result.</p>}
+
+              {row && !qualified && issues.length > 0 && (
+                <div className="issues">
+                  <h2>Before qualification</h2>
+                  <p>Update these requirements on the saved Lead, then refresh.</p>
+                  <ul>{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+                </div>
+              )}
+              <button type="button" disabled={pending || busy} onClick={refresh}>
+                {locked || qualified || readFailed ? 'Check saved result' : 'Refresh Lead'}
+              </button>
+
+              {showForm && (
+                <form onSubmit={submit} aria-label="Opportunity and customer">
+                  <fieldset disabled={frozen}>
+                    <legend>Opportunity</legend>
+                    <label>
+                      Opportunity name
+                      <input required maxLength={200} value={values.name}
+                        onChange={e => change({ name: e.target.value })} />
+                    </label>
+                    <label>
+                      Expected close date · UTC
+                      <input type="date" required min={today} value={values.date}
+                        onChange={e => change({ date: e.target.value })} />
+                    </label>
+                    <Customers values={values} change={change} />
+
+                    {ready && (
+                      <label className="confirmation">
+                        <input type="checkbox" required checked={values.confirmed}
+                          onChange={e => change({ confirmed: e.target.checked })} />
+                        I confirm creation of the {title} for this Lead.
+                      </label>
+                    )}
+                    <button className="primary" disabled={!ready || !values.confirmed}>Qualify Lead</button>
+                  </fieldset>
+
+                  {busy && <p role="status">Submitting qualification…</p>}
+                </form>
+              )}
+            </section>
+          )}
+        </div>
+      </>
+    )}
   </main>
 }

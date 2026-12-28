@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react'
-import { getCurrentUser } from './lib/session'
+import { getCurrentUser, type User } from './lib/session'
 import Today from './screens/Today'
 import Qualify from './screens/Qualify'
-
-type User = Awaited<ReturnType<typeof getCurrentUser>>
 
 export default function App() {
   const [lead, setLead] = useState<string | null>(null)
   const [user, setUser] = useState<User>()
   const [error, setError] = useState('')
+
   useEffect(() => {
     let active = true
     getCurrentUser().then(session => {

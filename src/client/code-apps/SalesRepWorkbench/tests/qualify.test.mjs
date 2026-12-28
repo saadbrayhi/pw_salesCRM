@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { editDraft, assessmentFilter, assessLead, versionOf, lookupQuery, requestArgs, submissionGate, savedResult, readQualification } from '../src/lib/qualify.ts'
+import {
+  editDraft, assessmentFilter, assessLead, versionOf, lookupQuery, requestArgs,
+  submissionGate, savedResult, readQualification,
+} from '../src/lib/qualify.ts'
 
-const [id, account, contact, opp, other] = [1,2,3,4,5].map(n => n + '0000000-0000-4000-8000-000000000000')
+const [id, account, contact, opp, other] = [1, 2, 3, 4, 5].map(n => n + '0000000-0000-4000-8000-000000000000')
 const now = new Date('2028-02-29T23:59:59.999Z')
 const lead = {
   vn_leadid: id, statecode: 0, statuscode: 100000001, vn_name: 'Pilot', vn_lastname: 'Test',
@@ -12,8 +15,10 @@ const lead = {
 const input = { name: ' Pilot deal ', date: '2028-02-29', path: 'reuse', account, contact, confirmed: true }
 const params = [id, 'Pilot deal', '2028-02-29T00:00:00Z', 'W/"909"']
 const output = { AccountId: account, ContactId: contact, OpportunityId: opp, WasAlreadyQualified: false, CorrelationId: other }
-const qualified = { ...lead, statecode: 1, statuscode: 100000002, _vn_account_value: account,
-  _vn_contact_value: contact, _vn_opportunity_value: opp }
+const qualified = {
+  ...lead, statecode: 1, statuscode: 100000002,
+  _vn_account_value: account, _vn_contact_value: contact, _vn_opportunity_value: opp,
+}
 const saved = { vn_opportunityid: opp, _vn_originatinglead_value: id, _vn_account_value: account, _vn_primarycontact_value: contact }
 
 test('readiness uses the saved Contacted Lead and lists every missing fact', () => {
@@ -113,9 +118,57 @@ test('already-qualified typed result remains distinct from creation', async () =
   assert.equal(result.kind, 'existing')
   assert.equal(result.ids.opportunity, opp)
 })
+const readers = {
+  account: async () => ({ accountid: account }),
+  contact: async () => ({ contactid: contact }),
+  opportunity: async () => saved,
+}
+
+test('post-qualification readback accepts matching action IDs regardless of casing', async () => {
+  const leadId = 'abcdef00-0000-4000-8000-000000000000'
+  const row = { ...qualified, _vn_account_value: leadId }
+  const expected = { ...savedResult(row), account: leadId.toUpperCase() }
+  const records = {
+    ...readers,
+    account: async () => ({ accountid: leadId }),
+    opportunity: async () => ({ ...saved, _vn_account_value: leadId }),
+  }
+  assert.deepEqual(await readQualification(row, records, expected), savedResult(row))
+})
+
+test('consistent saved records must also match each of the three EXT10 output IDs', async () => {
+  const expected = savedResult(qualified)
+  for (const key of Object.keys(expected)) {
+    await assert.rejects(readQualification(qualified, readers, { ...expected, [key]: other }), /do not match/)
+  }
+})
+
+test('readback requires both Inactive state and Qualified status', async () => {
+  const ids = savedResult(qualified)
+  for (const patch of [{ statecode: 0 }, { statuscode: 100000003 }]) {
+    await assert.rejects(readQualification({ ...qualified, ...patch }, readers, ids), /not qualified/)
+  }
+})
+
+test('failed readback after success permits a read-only retry and keeps the action locked', async () => {
+  for (const existing of [false, true]) {
+    const submit = submissionGate()
+    let writes = 0
+    const invoke = async () => {
+      writes++
+      return { success: true, data: { ...output, WasAlreadyQualified: existing } }
+    }
+    const result = await submit(invoke, lead, input, now)
+    const denied = { ...readers, opportunity: async () => { throw { status: 403 } } }
+    await assert.rejects(readQualification(qualified, denied, result.ids))
+    assert.deepEqual(result.ids, savedResult(qualified))
+    assert.equal((await submit(invoke, lead, input, now)).kind, 'blocked')
+    assert.deepEqual(await readQualification(qualified, readers, result.ids), result.ids)
+    assert.equal(writes, 1)
+  }
+})
+
 test('readback verifies each related record and reciprocal Opportunity links', async () => {
-  const readers = { account: async () => ({ accountid: account }), contact: async () => ({ contactid: contact }),
-    opportunity: async () => saved }
   assert.deepEqual(savedResult(qualified), { account, contact, opportunity: opp })
   assert.deepEqual(await readQualification(qualified, readers), savedResult(qualified))
   for (const key of Object.keys(saved).filter(k => k.startsWith('_'))) {

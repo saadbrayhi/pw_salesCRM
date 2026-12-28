@@ -1,17 +1,21 @@
 import { useEffect, useState } from 'react'
-import type { getCurrentUser } from '../lib/session'
+import type { User } from '../lib/session'
 import { fetchQueue, updateFollowUp, verifyFollowUp, type Activity, type Deal, type RecordRow } from '../lib/queues'
-import { assess, boundaries, calendar, failure, instantOf, isReadbackFailure, recordLink, type Lead, type Queue } from '../lib/today'
+import {
+  assess, boundaries, calendar, failure, instantOf, isReadbackFailure, recordLink,
+  type Lead, type Queue,
+} from '../lib/today'
 import { Vn_leadsvn_rating } from '../generated/models/Vn_leadsModel'
 import { Vn_opportunitiesvn_stage } from '../generated/models/Vn_opportunitiesModel'
 import { Tasksprioritycode } from '../generated/models/TasksModel'
 
-type User = Awaited<ReturnType<typeof getCurrentUser>>
 const queues = {
   leads: { name: 'Leads', title: 'Lead follow-ups', hint: 'Open leads due today or overdue, earliest first.' },
-  tasks: { name: 'Tasks', title: 'Tasks', hint: 'Unfinished tasks due by the end of today, highest priority first for equal times.' },
+  tasks: { name: 'Tasks', title: 'Tasks',
+    hint: 'Unfinished tasks due by the end of today, highest priority first for equal times.' },
   calls: { name: 'Phone calls', title: 'Phone calls', hint: 'Unfinished calls due by the end of today, earliest first.' },
-  deals: { name: 'Opportunities', title: 'Open opportunities', hint: 'At risk or closing today through the next 7 UTC days, ordered by expected close.' },
+  deals: { name: 'Opportunities', title: 'Open opportunities',
+    hint: 'At risk or closing today through the next 7 UTC days, ordered by expected close.' },
 }
 const icons = {
   leads: 'M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2 M13 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0 M19 8v6 M16 11h6',
@@ -192,27 +196,42 @@ function Worklist({ user, queue, now, editing, setEditing, onQualify }: {
     <div aria-busy={pending}>
       {rows.map(row => {
         if ('vn_opportunityid' in row) return <DealRow key={rowId(row)} org={user.orgUrl} row={row} now={now} />
-        if ('activityid' in row) return <ActivityRow key={rowId(row)} org={user.orgUrl} row={row} today={today} call={queue === 'calls'} />
+        if ('activityid' in row) {
+          return <ActivityRow key={rowId(row)} org={user.orgUrl} row={row}
+            today={today} call={queue === 'calls'} />
+        }
         return <article key={row.vn_leadid}>
           <div className="record">
             <RecordName org={user.orgUrl} table="vn_lead" title={row.vn_name} id={row.vn_leadid} />
             <span>{Vn_leadsvn_rating[row.vn_rating]} · {row.vn_nextstep || 'No next step recorded'}</span>
           </div>
-          <div className="due"><Due date={row.vn_nextfollowupdate} today={today} />
-            {calendar(row.vn_nextfollowupdate)}</div>
-          {editing === row.vn_leadid
-            ? <LeadEditor lead={row} onCancel={() => setEditing('')} onSaved={saved} />
-            : <div className="actions"><button disabled={!!editing} aria-label={'Edit follow-up for ' + row.vn_name}
-                onClick={() => { setNotice(''); setEditing(row.vn_leadid) }}>Edit follow-up</button>
-                <button className="primary" disabled={!!editing} aria-label={'Qualify ' + row.vn_name}
-                  onClick={() => onQualify(row.vn_leadid)}>Qualify</button></div>}
+          <div className="due">
+            <Due date={row.vn_nextfollowupdate} today={today} />
+            {calendar(row.vn_nextfollowupdate)}
+          </div>
+          {editing === row.vn_leadid ? (
+            <LeadEditor lead={row} onCancel={() => setEditing('')} onSaved={saved} />
+          ) : (
+            <div className="actions">
+              <button disabled={!!editing} aria-label={'Edit follow-up for ' + row.vn_name}
+                onClick={() => { setNotice(''); setEditing(row.vn_leadid) }}>
+                Edit follow-up
+              </button>
+              <button className="primary" disabled={!!editing} aria-label={'Qualify ' + row.vn_name}
+                onClick={() => onQualify(row.vn_leadid)}>
+                Qualify
+              </button>
+            </div>
+          )}
         </article>
       })}
     </div>
     <footer>
       {pending && <p role="status">Loading {queues[queue].name.toLowerCase()}…</p>}
       {error && <div role="alert">{error}</div>}
-      {!pending && !error && !rows.length && <p role="status">{next ? 'No remaining items on this page.' : 'No authorized matching records.'}</p>}
+      {!pending && !error && !rows.length && (
+        <p role="status">{next ? 'No remaining items on this page.' : 'No authorized matching records.'}</p>
+      )}
       {!pending && (next || error) && <button onClick={more}>{error ? 'Retry' : 'Load more'}</button>}
     </footer>
   </section>
@@ -241,7 +260,8 @@ export default function Today({ user, onQualify }: { user: User; onQualify: (id:
               <Icon name={key} />{queues[key].name}
             </button>)}
         </nav>
-        <Worklist key={queue + now.getTime()} user={user} queue={queue} now={now} editing={editing} setEditing={setEditing} onQualify={onQualify} />
+        <Worklist key={queue + now.getTime()} user={user} queue={queue} now={now}
+          editing={editing} setEditing={setEditing} onQualify={onQualify} />
       </div>
     </main>
   )
