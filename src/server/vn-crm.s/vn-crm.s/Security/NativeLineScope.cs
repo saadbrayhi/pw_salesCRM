@@ -77,7 +77,6 @@ namespace vn_crm.s.Security
 
             if (projectedWriter)
             {
-                // Corroborate the original sales caller before opening a service for that identity.
                 Entity saved = plugin.Service.Retrieve(Tables.Opportunity, data.Opportunity.Id,
                     new Microsoft.Xrm.Sdk.Query.ColumnSet(Fields.CommandSequence, "modifiedby"));
                 if (!SameReference(saved.ToEntityReference(), data.Opportunity) ||
@@ -174,7 +173,6 @@ namespace vn_crm.s.Security
         {
             IPluginExecutionContext context = plugin.Context;
             IPluginExecutionContext wrapper = context.ParentContext;
-            // TryResolveNestedRoot already checked the wrapper message, table, transaction, identity and Target.
             EntityReference extension = wrapper.OwningExtension;
             if (wrapper == root || extension?.LogicalName != "sdkmessageprocessingstep" || extension.Id == Guid.Empty ||
                 context.UserId == Guid.Empty ||
@@ -286,7 +284,6 @@ namespace vn_crm.s.Security
                 (!(status is OptionSetValue statusValue) || statusValue.Value != ActiveLineStatusReason))
                 return false;
 
-            // Compare the authored fields separately from Dataverse's validated Create defaults.
             actual.Attributes.Remove(Fields.StateCode);
             actual.Attributes.Remove(Fields.StatusCode);
 

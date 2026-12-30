@@ -204,7 +204,6 @@ namespace vn_crm.s.Security
             if (expected.Id != actual.Id || !MatchesProtectedPayload(context, plugin.Tracing, actual, expected))
                 return DenyProtectedWrite(context, plugin.Tracing, "EXT11 BPF Target does not match the adjacent stage and path");
 
-            // The stage timestamp is writable. Use the timestamp of the verified Opportunity stage write.
             if (target.Contains(BpfStageStartedOn))
                 target[BpfStageStartedOn] = stageEntered.Value;
             foreach (string field in TransitionBpfTimeZoneFields)

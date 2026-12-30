@@ -102,7 +102,6 @@ namespace vn_crm.s.Security
             RetrievePrincipalAccessResponse response =
                 (RetrievePrincipalAccessResponse)callerService.Execute(request);
 
-            // Every requested access right must be present.
             if ((response.AccessRights & requiredRights) != requiredRights)
             {
                 throw CrmExeption.Create(

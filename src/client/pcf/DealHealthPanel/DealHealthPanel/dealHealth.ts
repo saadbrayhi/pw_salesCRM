@@ -35,7 +35,6 @@ export function evaluateDealHealth(
         return {status: "closed",reasons,unavailableFacts};
     }
 
-    // Risk assessment requires a known Open state
     if (facts.stateCode !== 0) {
         unavailableFacts.push("stateCode");
 

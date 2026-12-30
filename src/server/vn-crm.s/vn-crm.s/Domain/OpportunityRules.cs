@@ -12,7 +12,6 @@ namespace vn_crm.s.Domain
                 throw CrmExeption.Create("CRM008", "Opportunity Budget cannot be negative.", correlationId);
         }
 
-        // Opportunity must be Open
         public static void ValidateOpenState(int stateCode, int statusReason, Guid correlationId)
         {
             if (stateCode != CrmConstants.RecordState.Active ||
@@ -60,7 +59,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Server-derived probability
         public static int GetProbability(int stage, Guid correlationId)
         {
             switch (stage)
@@ -85,7 +83,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Cumulative stage readiness
         public static void ValidateStageReadiness(int targetStage, string need, string decisionMaker, string nextStep, bool hasActiveMatchingCustomer, bool hasPositiveLine, decimal total, string proposalSummary, DateTime? expectedCloseDate, Guid correlationId)
         {
             if (targetStage != CrmConstants.OpportunityStage.Develop &&
@@ -98,7 +95,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
 
-            // Develop prerequisites
             RequireText(need, "Business Need", correlationId);
 
             RequireText(
@@ -115,7 +111,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
 
-            // Propose and Close prerequisites
             if (targetStage == CrmConstants.OpportunityStage.Propose ||
                 targetStage == CrmConstants.OpportunityStage.Close)
             {
@@ -133,7 +128,6 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
 
-            // Additional Close prerequisites
             if (targetStage == CrmConstants.OpportunityStage.Close)
             {
                 if (!expectedCloseDate.HasValue)
@@ -146,7 +140,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Actual Close Date
         public static void ValidateActualCloseDate(DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, Guid correlationId)
         {
             if (!actualCloseDate.HasValue ||
@@ -160,7 +153,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Won eligibility
         public static void ValidateWon(int stateCode, int statusReason, int currentStage, bool hasPositiveLine, decimal total, string closeComments, DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, bool approvalRequired, bool hasValidCurrentApproval, Guid correlationId)
         {
             ValidateOpenState(
@@ -200,7 +192,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Lost eligibility
         public static void ValidateLost(int stateCode, int statusReason, int? lossReason, string closeComments, DateTime? actualCloseDate, DateTime createdOnUtc, DateTime utcNow, Guid correlationId)
         {
             ValidateOpenState(

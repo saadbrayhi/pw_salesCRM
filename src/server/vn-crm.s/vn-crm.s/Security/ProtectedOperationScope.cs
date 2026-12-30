@@ -133,7 +133,6 @@ namespace vn_crm.s.Security
                 plugin.Tracing.Trace("EXT12 dispatching conditional Opportunity sequence Update. CorrelationId: {0}", context.CorrelationId);
 
             CallerAuthorization.GetInitiatingUserService(plugin).Execute(request);
-            // Issuer-side sequencing. The receiving guard verifies the operation independently.
             context.SharedVariables.Add(LatchedOpportunityKey, target.Id);
         }
 
@@ -266,7 +265,6 @@ namespace vn_crm.s.Security
             }
             else
             {
-                // Dataverse can interpose the child request's own MainOperation context.
                 if (parent.Stage != CrmConstants.Pipeline.MainOperation || parent.Mode != CrmConstants.Pipeline.Synchronous ||
                     !parent.IsInTransaction || parent.MessageName != context.MessageName ||
                     parent.PrimaryEntityName != context.PrimaryEntityName || parent.UserId != context.UserId)
@@ -619,7 +617,6 @@ namespace vn_crm.s.Security
 
         private static string SerializeScopePayload(Entity target)
         {
-            // Carry a string through SharedVariables while retaining the SDK attribute types.
             using (StringWriter text = new StringWriter())
             {
                 XmlWriterSettings settings = new XmlWriterSettings { NewLineHandling = NewLineHandling.Entitize };
@@ -709,7 +706,6 @@ namespace vn_crm.s.Security
             }
 
             Entity payload = new Entity(target.LogicalName, target.Id) { RowVersion = target.RowVersion };
-            // Only ignore read-only audit columns and an identity echoed by the platform.
             foreach (var attribute in target.Attributes)
             {
                 if (EntitySnapshotHelper.IsSystemAuditField(attribute.Key) ||
@@ -1055,7 +1051,6 @@ namespace vn_crm.s.Security
         private static bool ValidateQualificationOpportunityEchoes(IPluginExecutionContext context, ITracingService tracing,
             Entity target, Guid businessUnitId)
         {
-            // Dataverse echoes these on Create. The API never accepts either value from the caller.
             if (target.Attributes.TryGetValue(Fields.OwningBusinessUnit, out object echoedUnit))
             {
                 if (!SameReference(echoedUnit as EntityReference,
@@ -1173,7 +1168,6 @@ namespace vn_crm.s.Security
                     return DenyProtectedWrite(context, tracing, "EXT10 BPF parent differs from the newly created Opportunity");
             }
 
-            // Lead Update may be split by Dataverse; every present field must still match.
             if (!MatchesProtectedPayload(context, tracing, target, authorizedPayload,
                     allowSubset: target.LogicalName == CrmConstants.Tables.Lead))
                 return false;

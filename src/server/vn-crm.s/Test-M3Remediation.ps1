@@ -2186,7 +2186,6 @@ function New-LeadCompletionEchoFixture {
     Invoke-NativeQualificationGuard $fixture $fixture.BpfContext
     $fixture.Probe.Rows[$fixture.Bpf.Id] = $fixture.Bpf
 
-    # The final Update returns to the business caller's pipeline.
     $fixture.Root.InitiatingUserId = $fixture.SalesCallerId
     $fixture.Probe.ExplicitSalesCaller = [Guid]::Empty
     $update = $fixture.Data.GetType().GetMethod('BuildQualifiedLeadUpdate').Invoke($fixture.Data, @(

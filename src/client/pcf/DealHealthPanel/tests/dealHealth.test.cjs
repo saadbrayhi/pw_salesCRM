@@ -31,7 +31,6 @@ const risks = [
     }
 ];
 
-// Test every possible combination of the three risks.
 for (let mask = 0; mask < 8; mask++) {
     const facts = { ...healthyFacts };
     const expectedReasons = [];

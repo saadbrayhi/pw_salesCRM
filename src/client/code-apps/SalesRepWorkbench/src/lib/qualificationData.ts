@@ -36,7 +36,6 @@ export async function search(kind: Lookup, scope: string, term: string, token?: 
 }
 
 export async function inspectLead(id: string, user: string) {
-  // Include inactive rows here so a lost response can be resolved after qualification.
   const { data } = await loadPage<Snapshot>(Vn_leadsService.getAll, {
     filter: assessmentFilter(id, user),
     maxPageSize: 1,

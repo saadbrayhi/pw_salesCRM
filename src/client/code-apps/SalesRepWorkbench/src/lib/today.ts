@@ -25,7 +25,6 @@ export function boundaries(now: Date) {
   }
 }
 
-// Keep the calendar portion of Date Only fields without local timezone conversion.
 const timestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
 
 export function calendar(value?: string) {
@@ -85,8 +84,6 @@ export function queryFor(queue: Queue, user: string, now: Date): IGetAllOptions 
         maxPageSize,
         select: ['vn_opportunityid', 'vn_name', 'statecode', 'vn_expectedclosedate',
           'vn_lastprogresson', 'vn_nextfollowupdate', 'vn_stage'],
-        // Date Only columns use OData dates. Scheduled End and Last Progress use instants.
-        // CA01 uses an inclusive seven-day UTC horizon. Overdue closes are also in this range.
         filter: scope + '(vn_expectedclosedate le ' + horizon + ' or vn_lastprogresson lt ' +
           stale + ' or vn_nextfollowupdate lt ' + today + ')',
         orderBy: ['vn_expectedclosedate asc', 'vn_nextfollowupdate asc', 'vn_opportunityid asc'],

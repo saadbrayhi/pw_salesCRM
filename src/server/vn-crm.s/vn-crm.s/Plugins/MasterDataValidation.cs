@@ -242,7 +242,6 @@ namespace vn_crm.s.Plugins
                     "The Contact's parent Account cannot be changed.",
                     correlationId);
             }
-            // New Contacts must belong to an active Account.
             if (previousRecord == null)
             {
                 Entity account = plugin.Service.Retrieve(

@@ -24,7 +24,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // Financial values retrieved from a saved Line
         internal sealed class SavedLine
         {
             public decimal Net { get; }
@@ -60,7 +59,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Disc validation
         public static void ValidateDiscount(decimal discountPercent, decimal configuredMaxDiscount, Guid correlationId)
         {
             if (configuredMaxDiscount < 0m ||
@@ -137,7 +135,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  Aggregate saved Opportunity Lines
         public static OpportunityAmounts CalculateTotals(IEnumerable<SavedLine> lines, Guid correlationId)
         {
             if (lines == null)

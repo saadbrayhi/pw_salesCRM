@@ -53,7 +53,6 @@ namespace vn_crm.s.Infrastructure
         {
             string configuredValue = ReadRequiredValue(plugin, schemaName);
 
-            // Numeric policies must be independent of the user's regional settings.
             NumberStyles numberStyles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint;
 
             if (!decimal.TryParse(configuredValue, numberStyles,

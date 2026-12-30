@@ -202,7 +202,6 @@ export default function Qualify({ user, leadId, choose, back }: Props) {
 
     try {
       const saved = await inspectLead(leadId, user.id)
-      // Keep the current assessment until the saved records agree with the action.
       await verifySaved(saved, outcome.ids)
       setRow(saved)
     } catch {

@@ -26,7 +26,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // BR01 - Capture and ordinary Open Lead validation
         public static void ValidateOpenFields(string topic, string lastName, int? source, int? rating, string email, string phone, DateTime? nextFollowUpDate, decimal? budget, Guid correlationId)
         {
             RequireText(
@@ -121,7 +120,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        //  - Eligible Open Lead
         public static void ValidateOpenState(int stateCode, int statusReason, Guid correlationId)
         {
             if (stateCode != CrmConstants.RecordState.Active ||
@@ -135,7 +133,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // Mark Contacted
         public static void ValidateContacted(string nextStep, DateTime? nextFollowUpDate, Guid correlationId)
         {
             RequireText(
@@ -150,7 +147,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // Additional qualification requirements
         public static void ValidateQualification(int stateCode, int statusReason, string companyName, string need, string nextStep, Guid correlationId)
         {
             ValidateOpenState(
@@ -174,7 +170,6 @@ namespace vn_crm.s.Domain
                 nextStep, "Next Step", "CRM002", correlationId);
         }
 
-        // Disqualification
         public static void ValidateDisqualification(int stateCode, int statusReason, Guid leadId, int? reason, string comments, Guid? duplicateOf, Guid correlationId)
         {
             ValidateOpenState(
@@ -223,7 +218,6 @@ namespace vn_crm.s.Domain
             }
         }
 
-        // Shared helper for required text fields
         private static void RequireText(string value, string fieldName, string errorCode, Guid correlationId)
         {
             if (string.IsNullOrWhiteSpace(value))

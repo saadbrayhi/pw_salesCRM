@@ -46,7 +46,6 @@ export type Outcome =
   | QualificationResult
   | { kind: 'rejected' | 'stale' | 'uncertain' | 'blocked'; message: string }
 
-// The SDK model types versionnumber as number, but the Web API can return a 64-bit string.
 export function versionOf(row: Version) {
   const tag = row['@odata.etag']
   if (typeof tag === 'string' && /^W\/"[1-9]\d*"$/.test(tag)) return tag
@@ -111,7 +110,6 @@ export function requestArgs(row: Snapshot, draft: Draft, now: Date): Parameters<
   }
   const required: [string, string, string, string] = [row.vn_leadid, name.trim(), date + 'T00:00:00Z', versionOf(row)]
   if (!confirmed) throw new Error('Confirm the records to create before qualifying.')
-  // The generated method places Contact before Account. Undefined is omitted during JSON serialization.
   if (path === 'reuse' && validId(account) && validId(contact)) return [...required, contact, account]
   if (path === 'contact' && validId(account) && !contact) return [...required, undefined, account]
   if (path === 'both' && !account && !contact) return required
@@ -150,7 +148,6 @@ export async function readQualification(row: Snapshot, read: {
       deal._vn_account_value !== ids.account || deal._vn_primarycontact_value !== ids.contact) {
     throw new QualificationLinksError('Inconsistent qualification links.')
   }
-  // After an action, a consistent saved conversion must also match the returned records.
   const keys = ['account', 'contact', 'opportunity'] as const
   if (expected && keys.some(key => ids[key].toLowerCase() !== expected[key].toLowerCase())) {
     throw new QualificationLinksError('Qualification links do not match the action result.')
@@ -197,7 +194,6 @@ function rejection(cause: unknown): Outcome {
   return { kind: 'uncertain', message: 'Outcome unknown. Check the saved Lead before trying again.' + reference }
 }
 
-// One gate per saved assessment. Only a definite rejection can unlock this snapshot.
 export function submissionGate() {
   let locked = false
   return async (invoke: Action, row: Snapshot, draft: Draft, now: Date): Promise<Outcome> => {

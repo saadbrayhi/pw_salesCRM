@@ -225,8 +225,6 @@ namespace vn_crm.s.Plugins
             int status = target.GetAttributeValue<OptionSetValue>(
                 CrmConstants.Fields.StatusCode)?.Value ?? CrmConstants.LeadStatus.New;
 
-            // BR01 / DM04: never create a Contacted, Qualified, Disqualified
-            // or inactive Lead. Normalize the legacy Active default only.
             if (state != CrmConstants.RecordState.Active ||
                 (status != CrmConstants.LeadStatus.New && !LeadRules.IsLegacyActiveStatus(state, status)))
             {
@@ -246,8 +244,6 @@ namespace vn_crm.s.Plugins
                 RejectProtectedWrite(plugin.Context, "CRM018");
             }
 
-            // An automatically supplied owning business unit must match
-            // the initiating user's BU. Do not allow cross-BU creation.
             if (target.Contains(CrmConstants.Fields.OwningBusinessUnit))
             {
                 Entity caller = CallerAuthorization.RetrieveEnabledCaller(plugin);
@@ -334,7 +330,6 @@ namespace vn_crm.s.Plugins
             ValidateBaseCurrency(plugin, effectiveRecord);
             int nextStatus = RequireChoice(effectiveRecord, CrmConstants.Fields.StatusCode, context);
 
-            // Legacy Active rows require an explicit correction before normal transitions.
             if (legacyActive)
             {
                 LeadRules.ValidateLegacyNewDestination(nextState, nextStatus, correlationId);

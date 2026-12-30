@@ -21,7 +21,6 @@ namespace vn_crm.s.CustomApi
         Guid correlationId = context.CorrelationId;
         ParameterCollection parameters = context.InputParameters;
 
-        // Validate bound Opportunity
         if (!parameters.Contains(CrmConstants.Parameters.Target) ||
             !(parameters[CrmConstants.Parameters.Target]
                 is EntityReference opportunity) ||
@@ -33,7 +32,6 @@ namespace vn_crm.s.CustomApi
                 "A valid bound Opportunity is required.",
                 correlationId);
         }
-        // Validate command
         string command =
             parameters.Contains(CrmConstants.Parameters.Command)
             ? parameters[CrmConstants.Parameters.Command] as string
@@ -49,7 +47,6 @@ namespace vn_crm.s.CustomApi
                 correlationId);
         }
 
-        // Validate RowVersion
         string suppliedVersion =
             parameters.Contains(CrmConstants.Parameters.ExpectedRowVersion)
             ? parameters[CrmConstants.Parameters.ExpectedRowVersion] as string
@@ -66,7 +63,6 @@ namespace vn_crm.s.CustomApi
             ExpectedRowVersion = expectedVersion
         };
 
-        // Read command-specific parameters
         if (command == "Advance")
         {
             bool present = parameters.TryGetValue(CrmConstants.Parameters.TargetStage, out object suppliedStage);
