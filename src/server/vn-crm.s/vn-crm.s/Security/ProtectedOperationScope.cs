@@ -298,6 +298,189 @@ namespace vn_crm.s.Security
             return true;
         }
 
+        internal static bool TryMatchLeadDisqualificationCallback(IPluginExecutionContext context,
+            ITracingService tracing, out EntityReference lead, out Entity innerTarget)
+        {
+            lead = null;
+            innerTarget = null;
+            context.InputParameters.TryGetValue("EntityMoniker", out object moniker);
+            context.InputParameters.TryGetValue("State", out object state);
+            context.InputParameters.TryGetValue("Status", out object status);
+            EntityReference reference = moniker as EntityReference;
+            bool callbackMessage = context.MessageName == CrmConstants.Messages.SetStateDynamicEntity;
+            bool leadTable = context.PrimaryEntityName == CrmConstants.Tables.Lead;
+            bool callerMatches = context.UserId != Guid.Empty && context.UserId == context.InitiatingUserId;
+            bool validMoniker = reference != null && reference.LogicalName == CrmConstants.Tables.Lead &&
+                reference.Id != Guid.Empty;
+            bool leadMatches = validMoniker &&
+                (context.PrimaryEntityId == Guid.Empty || context.PrimaryEntityId == reference.Id);
+            bool destinationMatches = IsLeadDisqualificationDestination(state, status);
+
+            tracing?.Trace("PL02 BR07 callback check. LegacyMessageMatches={0}; LeadTable={1}; Transaction={2}; " +
+                "CallerMatches={3}; MonikerType={4}; ValidLeadMoniker={5}; PrimaryIdPresent={6}; LeadMatches={7}; " +
+                "State={8}; Status={9}; DestinationMatches={10}. CorrelationId: {11}",
+                callbackMessage, leadTable, context.IsInTransaction, callerMatches, DescribeValue(moniker),
+                validMoniker, context.PrimaryEntityId != Guid.Empty, leadMatches, DescribeLeadLifecycleChoice(state),
+                DescribeLeadLifecycleChoice(status), destinationMatches, context.CorrelationId);
+            if (!callbackMessage || !leadTable || !context.IsInTransaction ||
+                !callerMatches || !leadMatches || !destinationMatches)
+                return false;
+
+            IPluginExecutionContext wrapper = context.ParentContext;
+            IPluginExecutionContext request = wrapper?.ParentContext;
+            bool wrapperMatches = IsMatchingLeadDisqualificationUpdate(context, wrapper, reference, tracing, isInner: true, out Entity wrapperTarget);
+            bool requestMatches = IsMatchingLeadDisqualificationUpdate(context, request, reference, tracing, isInner: false, out _);
+            bool extraAncestor = request?.ParentContext != null;
+            tracing?.Trace("PL02 BR07 ancestry check. InnerMatches={0}; OuterMatches={1}; ExtraAncestor={2}. CorrelationId: {3}",
+                wrapperMatches, requestMatches, extraAncestor, context.CorrelationId);
+            if (!wrapperMatches || !requestMatches || extraAncestor)
+                return false;
+
+            lead = reference;
+            innerTarget = wrapperTarget;
+            return true;
+        }
+
+        internal static string DescribeLeadLifecycleChoice(object value)
+        {
+            return value is OptionSetValue choice ? choice.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) :
+                DescribeValue(value);
+        }
+
+        private static bool IsMatchingLeadDisqualificationUpdate(IPluginExecutionContext child,
+            IPluginExecutionContext update, EntityReference lead, ITracingService tracing, bool isInner, out Entity target)
+        {
+            target = null;
+            string frame = isInner ? "inner Update" : "outer Update";
+            TraceParent(tracing, "BR07 " + frame, child, update);
+            if (update == null)
+                return false;
+
+            bool targetPresent = update.InputParameters.TryGetValue(CrmConstants.Parameters.Target, out object input);
+            target = input as Entity;
+            object state = null;
+            object status = null;
+            bool statePresent = target != null && target.Attributes.TryGetValue(CrmConstants.Fields.StateCode, out state);
+            bool statusPresent = target != null && target.Attributes.TryGetValue(CrmConstants.Fields.StatusCode, out status);
+            bool mainOperation = IsSynchronousMainOperation(update);
+            bool transactionIdentityMatches = SharesTransactionIdentity(child, update);
+            bool writerMatches = update.UserId == child.UserId;
+            bool messageMatches = update.MessageName == CrmConstants.Messages.Update;
+            bool tableMatches = update.PrimaryEntityName == lead.LogicalName;
+            bool primaryIdMatches = update.PrimaryEntityId == Guid.Empty || update.PrimaryEntityId == lead.Id;
+            bool targetMatches = target != null && SameReference(target.ToEntityReference(), lead);
+            bool destinationMatches = IsLeadDisqualificationDestination(state, status);
+
+            tracing?.Trace("PL02 BR07 {0} check. MainOperation={1}; TransactionIdentityMatches={2}; WriterMatches={3}; " +
+                "MessageMatches={4}; TableMatches={5}; PrimaryIdPresent={6}; PrimaryIdMatches={7}; " +
+                "TargetPresent={8}; TargetType={9}; TargetMatches={10}; Fields={11}; " +
+                "StatePresent={12}; State={13}; StatusPresent={14}; Status={15}; DestinationMatches={16}. CorrelationId: {17}",
+                frame, mainOperation, transactionIdentityMatches, writerMatches, messageMatches, tableMatches,
+                update.PrimaryEntityId != Guid.Empty, primaryIdMatches, targetPresent, DescribeValue(input),
+                targetMatches, target == null ? "(unavailable)" : DescribeFields(target), statePresent,
+                DescribeLeadLifecycleChoice(state), statusPresent, DescribeLeadLifecycleChoice(status),
+                destinationMatches, child.CorrelationId);
+            if (!mainOperation || !transactionIdentityMatches || !writerMatches || !messageMatches || !tableMatches ||
+                !primaryIdMatches || !targetMatches || !destinationMatches)
+                return false;
+
+            foreach (var field in target.Attributes)
+            {
+                if (field.Key == Fields.StateCode || field.Key == Fields.StatusCode ||
+                    (!isInner && EntitySnapshotHelper.IsSystemAuditField(field.Key)))
+                    continue;
+                if (field.Key == CrmConstants.Fields.LeadId && EntitySnapshotHelper.IsPrimaryIdValue(field.Value, lead.Id))
+                    continue;
+                // Only the inner native frame can echo fields generated during the guarded Update.
+                if (isInner && IsLeadDisqualificationEcho(field.Key))
+                    continue;
+                tracing?.Trace("PL02 BR07 {0} rejected Target field {1}:{2}. CorrelationId: {3}",
+                    frame, field.Key, DescribeValue(field.Value), child.CorrelationId);
+                return false;
+            }
+            return true;
+        }
+
+        private static bool IsLeadDisqualificationEcho(string field)
+        {
+            switch (field)
+            {
+                case Fields.DisqualificationComments:
+                case Fields.DisqualifiedOn:
+                case Fields.TransactionCurrencyId:
+                case Fields.Budget:
+                case "vn_budget_base":
+                case "exchangerate":
+                case "modifiedby":
+                case "modifiedon":
+                case "modifiedonbehalfby":
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        internal static bool MatchesLeadDisqualificationEchoes(IPluginExecutionContext context,
+            ITracingService tracing, Entity target, Entity saved)
+        {
+            // The ordinary Update guard is the only path that can stamp Disqualified On.
+            // A timestamp is corroboration within the matched native chain, never an authorization marker.
+            bool hasComments = target.Contains(Fields.DisqualificationComments);
+            bool hasStamp = target.Contains(Fields.DisqualifiedOn);
+            if (hasComments != hasStamp || (hasStamp && !target.Contains("modifiedon")))
+                return DenyProtectedWrite(context, tracing, "BR07 inner Update has incomplete disqualification echoes");
+
+            DateTime now = DateTime.UtcNow;
+            foreach (var field in target.Attributes)
+            {
+                if (!IsLeadDisqualificationEcho(field.Key))
+                    continue;
+
+                saved.Attributes.TryGetValue(field.Key, out object persisted);
+                bool matches;
+                switch (field.Key)
+                {
+                    case Fields.DisqualificationComments:
+                        matches = field.Value is string comments && persisted is string savedComments &&
+                            string.Equals(comments, savedComments.Trim(), StringComparison.Ordinal);
+                        break;
+                    case Fields.DisqualifiedOn:
+                    case "modifiedon":
+                        matches = field.Value is DateTime timestamp && timestamp.Kind != DateTimeKind.Local &&
+                            timestamp >= now.AddMinutes(-5) && timestamp <= now.AddSeconds(5);
+                        break;
+                    case "modifiedby":
+                        matches = field.Value is EntityReference modifier && modifier.LogicalName == CrmConstants.Tables.SystemUser &&
+                            modifier.Id == context.UserId;
+                        break;
+                    case "modifiedonbehalfby":
+                        matches = field.Value == null;
+                        break;
+                    case Fields.TransactionCurrencyId:
+                        matches = field.Value is EntityReference currency && currency.LogicalName == CrmConstants.Tables.Currency &&
+                            SameReference(currency, persisted as EntityReference);
+                        break;
+                    case "exchangerate":
+                        matches = field.Value is decimal rate && rate > 0 && persisted is decimal savedRate && rate == savedRate;
+                        break;
+                    default: // Budget and Budget (Base) carry nullable Money.
+                        matches = (field.Value == null && persisted == null) ||
+                            (field.Value is Money budget && persisted is Money savedBudget && budget.Value == savedBudget.Value);
+                        break;
+                }
+                if (!matches)
+                    return DenyProtectedWrite(context, tracing,
+                        "BR07 inner Update echo does not match " + field.Key + ":" + DescribeValue(field.Value));
+            }
+            return true;
+        }
+
+        private static bool IsLeadDisqualificationDestination(object state, object status)
+        {
+            return state is OptionSetValue stateChoice && stateChoice.Value == CrmConstants.RecordState.Inactive &&
+                status is OptionSetValue statusChoice && statusChoice.Value == CrmConstants.LeadStatus.Disqualified;
+        }
+
         private static bool IsProtectedApiMessage(string message)
         {
             return message == CrmConstants.CustomApis.QualifyLead ||

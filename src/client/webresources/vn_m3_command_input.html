@@ -55,7 +55,8 @@
 
       if (request.kind === "Qualify") {
         field("opportunityName", "Opportunity name", "input", { maxlength: 200 });
-        field("date", "Expected close date", "input", { type: "date" });
+        field("date","Expected close date","input",{type: "date",min: new Date().toISOString().slice(0, 10)
+      });
         field("customerPath", "Customer records", "select", null, [
           ["", "Choose how to handle customer records"],
           ["reuseBoth", "Reuse an Account and its Contact"],

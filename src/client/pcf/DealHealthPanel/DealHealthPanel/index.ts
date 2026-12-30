@@ -1,4 +1,3 @@
-
 import { IInputs, IOutputs } from "./generated/ManifestTypes";
 import * as React from "react";
 import { FluentProvider, webLightTheme } from "@fluentui/react-components";

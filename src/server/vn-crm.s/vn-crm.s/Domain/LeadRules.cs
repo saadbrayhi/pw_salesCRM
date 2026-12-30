@@ -188,6 +188,14 @@ namespace vn_crm.s.Domain
                     correlationId);
             }
 
+            if (reason != CrmConstants.LeadDisqualificationReason.NoFit &&
+                reason != CrmConstants.LeadDisqualificationReason.NoBudget &&
+                reason != CrmConstants.LeadDisqualificationReason.NoResponse &&
+                reason != CrmConstants.LeadDisqualificationReason.Duplicate)
+            {
+                throw CrmExeption.Create("CRM001", "Invalid disqualification reason.", correlationId);
+            }
+
             RequireText(
                 comments,
                 "Disqualification Comments",
