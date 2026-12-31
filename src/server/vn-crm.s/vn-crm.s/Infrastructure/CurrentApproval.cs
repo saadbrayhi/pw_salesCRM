@@ -100,7 +100,7 @@ namespace vn_crm.s.Infrastructure
             return true;
         }
 
-        internal static Entity ReadForLineChange(IOrganizationService caller, Entity opportunity, Guid correlationId)
+        internal static Entity ReadForLineChange(IOrganizationService caller, Entity opportunity, Guid correlationId, params string[] fields)
         {
             EntityReference pointer = opportunity.GetAttributeValue<EntityReference>(Fields.CurrentApproval);
             if (pointer == null)
@@ -109,8 +109,9 @@ namespace vn_crm.s.Infrastructure
             if (pointer.LogicalName != Tables.ApprovalRequest || pointer.Id == Guid.Empty)
                 throw CrmExeption.Create("CRM013", "The current approval pointer is inconsistent.", correlationId);
 
-            Entity request = caller.Retrieve(pointer.LogicalName, pointer.Id,
-                new ColumnSet(Fields.Result, Fields.Opportunity, Fields.OwnerId, Fields.OwningBusinessUnit));
+            var columns = new ColumnSet(Fields.Result, Fields.Opportunity, Fields.OwnerId, Fields.OwningBusinessUnit);
+            columns.AddColumns(fields);
+            Entity request = caller.Retrieve(pointer.LogicalName, pointer.Id, columns);
             if (request.Id != pointer.Id || request.LogicalName != pointer.LogicalName ||
                 !Matches(request, Fields.Opportunity, opportunity.ToEntityReference()) ||
                 !Matches(request, Fields.OwnerId, opportunity.GetAttributeValue<EntityReference>(Fields.OwnerId)) ||

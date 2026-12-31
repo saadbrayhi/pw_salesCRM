@@ -3875,6 +3875,319 @@ Test-Case 'EXT12 Add continues to reject a default Product GUID and zero quantit
 }
 
 
+$approvalHandler = $assembly.CreateInstance('vn_crm.s.CustomApi.ManageDealApproval')
+
+function New-ApprovalFixture {
+    $fixture = New-LineFixture
+    $probe = $fixture.Probe
+    $opp = $fixture.Opportunity
+    $root = $fixture.Root
+    $root.MessageName = 'vn_ManageDealApproval'
+    $root.CorrelationId = [Guid]::NewGuid()
+    $step = $probe.Rows[$root.OwningExtension.Id]
+    $probe.Rows[$step.Attributes['sdkmessageid'].Id].Attributes['name'] = $root.MessageName
+    $probe.Rows[$step.Attributes['eventhandler'].Id].Attributes['typename'] = 'vn_crm.s.CustomApi.ManageDealApproval'
+    $root.InputParameters.Clear()
+    $root.InputParameters['Target'] = $opp.ToEntityReference()
+    $root.InputParameters['Operation'] = 'Submit'
+    $root.InputParameters['ExpectedRowVersion'] = 'W/"42"'
+    $opp.Attributes['vn_stage'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000002)
+    $opp.Attributes['vn_total'] = [Microsoft.Xrm.Sdk.Money]::new([decimal]50000)
+    $opp.Attributes['vn_maxdiscount'] = [decimal]10
+    $fixture['Line'] = New-QualificationRow $probe 'vn_opportunityline' ([Guid]::NewGuid()) @{
+        vn_opportunity = $opp.ToEntityReference()
+        vn_netamount = $opp.Attributes['vn_total']; vn_discountpercent = [decimal]10
+        ownerid = $opp.Attributes['ownerid']; owningbusinessunit = $opp.Attributes['owningbusinessunit']
+        transactioncurrencyid = $opp.Attributes['transactioncurrencyid']
+    }
+    $manager = New-QualificationRow $probe 'systemuser' ([Guid]::NewGuid()) @{
+        isdisabled = $false; businessunitid = $opp.Attributes['owningbusinessunit']
+        azureactivedirectoryobjectid = [Guid]::NewGuid()
+    }
+    $probe.ApprovalManager = $manager.Id
+    $probe.Rows[$opp.Attributes['ownerid'].Id].Attributes['parentsystemuserid'] = $manager.ToEntityReference()
+    $fixture['Manager'] = $manager
+    return $fixture
+}
+
+function Invoke-Approval($fixture) { $fixture.Probe.Run($approvalHandler) }
+
+function Set-ApprovalCancel($fixture) {
+    $probe = $fixture.Probe
+    $requestId = $fixture.Root.OutputParameters['RequestId']
+    $fixture.Root.CorrelationId = [Guid]::NewGuid()
+    $fixture.Root.InputParameters['Operation'] = 'Cancel'
+    $fixture.Root.InputParameters['RequestId'] = $requestId
+    $fixture.Root.InputParameters['ExpectedRowVersion'] = $probe.Rows[$fixture.Opportunity.Id].RowVersion
+    $probe.SalesAdmin = $true
+    return $requestId
+}
+
+function Assert-NoInitialApprovalWrite($fixture) {
+    $probe = $fixture.Probe
+    $saved = $probe.Rows[$fixture.Opportunity.Id]
+    Assert-True ($saved.RowVersion -eq '42' -and $saved.Attributes['vn_commandsequence'] -eq 1)
+    Assert-True ($null -eq $saved.Attributes['vn_currentapproval'])
+    Assert-True (@($probe.Rows.Values | Where-Object LogicalName -eq 'vn_approvalrequest').Count -eq 0)
+    Assert-True ($fixture.Root.OutputParameters.Count -eq 0)
+}
+
+Test-Case 'EXT13 Submit and Cancel dispatch three guarded writes and verify persisted snapshots' {
+    foreach ($projection in $false, $true) {
+        $fixture = New-ApprovalFixture
+        $probe = $fixture.Probe
+        $probe.ProjectApprovalWriter = $projection
+        $probe.LiveCreateShape = $true
+        Invoke-Approval $fixture
+        $requestId = $fixture.Root.OutputParameters['RequestId']
+        $saved = $probe.Rows[$fixture.Opportunity.Id]
+        $request = $probe.Rows[$requestId]
+        Assert-True (($probe.Writes -join ',') -eq 'Latch,Request,Pointer')
+        Assert-True ($fixture.Root.OutputParameters['Accepted'] -eq $true -and $fixture.Root.OutputParameters['Result'] -eq 100000000)
+        Assert-True ($fixture.Root.OutputParameters['CorrelationId'] -eq $fixture.Root.CorrelationId.ToString('D'))
+        Assert-True ($saved.Attributes['vn_currentapproval'].Id -eq $requestId -and $saved.Attributes['vn_commandsequence'] -eq 2)
+        Assert-True ($request.Attributes['vn_approver'].Id -eq $fixture.Manager.Id -and $request.Attributes['vn_total'].Value -eq [decimal]50000)
+        Assert-True ($request.Attributes['vn_dealowner'].Id -eq $saved.Attributes['ownerid'].Id)
+
+        Set-ApprovalCancel $fixture | Out-Null
+        Invoke-Approval $fixture
+        $saved = $probe.Rows[$fixture.Opportunity.Id]
+        $cancelled = $probe.Rows[$requestId]
+        Assert-True (($probe.Writes -join ',') -eq 'Latch,Request,Pointer')
+        Assert-True ($fixture.Root.OutputParameters['RequestId'] -eq $requestId -and $fixture.Root.OutputParameters['Result'] -eq 100000005)
+        Assert-True ($null -eq $saved.Attributes['vn_currentapproval'] -and $saved.Attributes['vn_commandsequence'] -eq 3)
+        Assert-True ($cancelled.Attributes['vn_result'].Value -eq 100000005 -and $cancelled.Attributes['vn_approver'].Id -eq $fixture.Manager.Id)
+        Assert-True ($cancelled.Attributes['vn_submittedon'] -eq $request.Attributes['vn_submittedon'])
+
+        $fixture.Root.CorrelationId = [Guid]::NewGuid()
+        $fixture.Root.InputParameters['Operation'] = 'Submit'
+        $fixture.Root.InputParameters.Remove('RequestId') | Out-Null
+        $fixture.Root.InputParameters['ExpectedRowVersion'] = $saved.RowVersion
+        $probe.SalesAdmin = $false
+        Invoke-Approval $fixture
+        Assert-True ($fixture.Root.OutputParameters['RequestId'] -ne $requestId)
+    }
+}
+
+Test-Case 'EXT13 Submit rejects missing role, technical callers and missing parent permissions' {
+    foreach ($failure in 'HasRole', 'ParentWrite', 'ParentAppendTo', 'Worker', 'Writer', 'Reader', 'SalesAdmin') {
+        $fixture = New-ApprovalFixture
+        switch ($failure) {
+            'Worker' { $fixture.Probe.Configuration['vn_AutomationWorkerId'] = $fixture.Root.UserId }
+            'Writer' { $fixture.Probe.Configuration['vn_InternalWriterId'] = $fixture.Root.UserId }
+            'Reader' { $fixture.Probe.Configuration['vn_IntegrityReaderId'] = $fixture.Root.UserId }
+            'SalesAdmin' { $fixture.Probe.SalesAdmin = $true }
+            default { $fixture.Probe.$failure = $false }
+        }
+        Assert-CrmError 'CRM006' { Invoke-Approval $fixture }
+        Assert-NoInitialApprovalWrite $fixture
+    }
+}
+
+Test-Case 'EXT13 uses the owner native Manager and rejects missing or ineligible routing' {
+    foreach ($failure in 'Missing', 'Self', 'Disabled', 'Foreign', 'Application', 'Technical', 'Role', 'Read') {
+        $fixture = New-ApprovalFixture
+        $manager = $fixture.Manager
+        $owner = $fixture.Probe.Rows[$fixture.Opportunity.Attributes['ownerid'].Id]
+        switch ($failure) {
+            'Missing' { $owner.Attributes.Remove('parentsystemuserid') | Out-Null }
+            'Self' { $owner.Attributes['parentsystemuserid'] = $owner.ToEntityReference() }
+            'Disabled' { $manager.Attributes['isdisabled'] = $true }
+            'Foreign' { $manager.Attributes['businessunitid'] = [Microsoft.Xrm.Sdk.EntityReference]::new('businessunit', [Guid]::NewGuid()) }
+            'Application' { $manager.Attributes['applicationid'] = [Guid]::NewGuid() }
+            'Technical' { $fixture.Probe.Configuration['vn_AutomationWorkerId'] = $manager.Id }
+            'Role' { $fixture.Probe.ManagerRole = $false }
+            'Read' { $fixture.Probe.ManagerRead = $false }
+        }
+        Assert-CrmError 'CRM013' { Invoke-Approval $fixture }
+        Assert-NoInitialApprovalWrite $fixture
+    }
+}
+
+Test-Case 'EXT13 distinguishes stage, amount and maximum Discount threshold' {
+    $fixture = New-ApprovalFixture
+    $fixture.Opportunity.Attributes['vn_stage'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000001)
+    Assert-CrmError 'CRM013.*Propose or Close' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+
+    $fixture = New-ApprovalFixture
+    $fixture.Line.Attributes['vn_netamount'] = [Microsoft.Xrm.Sdk.Money]::new([decimal]49999.99)
+    $fixture.Opportunity.Attributes['vn_total'] = $fixture.Line.Attributes['vn_netamount']
+    Assert-CrmError 'CRM022' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+    $fixture.Probe.Rows[$fixture.Line.Id].Attributes['vn_discountpercent'] = [decimal]10.01
+    $fixture.Probe.Rows[$fixture.Opportunity.Id].Attributes['vn_maxdiscount'] = [decimal]10.01
+    Invoke-Approval $fixture
+    Assert-True ($fixture.Root.OutputParameters['Result'] -eq 100000000)
+}
+
+Test-Case 'EXT13 refuses Submit while a current Pending, Approved or Rejected Request exists' {
+    foreach ($status in 100000000, 100000001, 100000002) {
+        $fixture = New-ApprovalFixture
+        $request = Set-LineApproval $fixture $status
+        Assert-CrmError 'CRM013.*current approval request already exists' { Invoke-Approval $fixture }
+        Assert-True ($fixture.Probe.Writes.Count -eq 0 -and $fixture.Probe.Rows[$request.Id].Attributes['vn_result'].Value -eq $status)
+        Assert-True ($fixture.Probe.Rows[$fixture.Opportunity.Id].Attributes['vn_currentapproval'].Id -eq $request.Id)
+    }
+}
+
+Test-Case 'EXT13 maps stale RowVersion and the conditional SDK race to CRM021' {
+    $fixture = New-ApprovalFixture
+    $fixture.Root.InputParameters['ExpectedRowVersion'] = '41'
+    Assert-CrmError 'CRM021' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+    $fixture.Root.InputParameters['ExpectedRowVersion'] = '42'
+    $fixture.Probe.ConcurrencyRace = $true
+    Assert-CrmError 'CRM021' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+
+    $fixture.Probe.ConcurrencyRace = $false
+    Invoke-Approval $fixture
+    $requestId = $fixture.Root.OutputParameters['RequestId']
+    $fixture.Root.CorrelationId = [Guid]::NewGuid()
+    Assert-CrmError 'CRM021' { Invoke-Approval $fixture }
+    Assert-True ($fixture.Probe.Rows[$fixture.Opportunity.Id].Attributes['vn_currentapproval'].Id -eq $requestId)
+    Assert-True (@($fixture.Probe.Rows.Values | Where-Object LogicalName -eq 'vn_approvalrequest').Count -eq 1)
+}
+
+Test-Case 'EXT13 Cancel denies wrong roles, historical GUIDs, terminal Requests and invalid pre-images' {
+    foreach ($failure in 'Role', 'Historical', 'Approved', 'Rejected', 'Image', 'Stale') {
+        $fixture = New-ApprovalFixture
+        Invoke-Approval $fixture
+        $id = Set-ApprovalCancel $fixture
+        $saved = $fixture.Probe.Rows[$id]
+        switch ($failure) {
+            'Role' { $fixture.Probe.SalesAdmin = $false }
+            'Historical' {
+                $historical = New-QualificationRow $fixture.Probe 'vn_approvalrequest' ([Guid]::NewGuid()) @{}
+                $fixture.Root.InputParameters['RequestId'] = $historical.Id
+            }
+            'Approved' { $saved.Attributes['vn_result'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000001) }
+            'Rejected' { $saved.Attributes['vn_result'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000002) }
+            'Image' { $fixture.Probe.RejectAt = 'Request:parent-image' }
+            'Stale' { $fixture.Root.InputParameters['ExpectedRowVersion'] = '42' }
+        }
+        $code = if ($failure -eq 'Stale') { 'CRM021' } else { 'CRM013|CRM006' }
+        Assert-CrmError $code { Invoke-Approval $fixture }
+        Assert-True ($fixture.Probe.Rows[$id].Attributes['vn_result'].Value -eq $saved.Attributes['vn_result'].Value)
+        $parent = $fixture.Probe.Rows[$fixture.Opportunity.Id]
+        Assert-True ($parent.RowVersion -eq '44' -and $parent.Attributes['vn_currentapproval'].Id -eq $id)
+    }
+}
+
+Test-Case 'EXT13 rejects forged children and rolls back the latch, Request and pointer' {
+    foreach ($failure in 'Latch:root', 'Latch:caller', 'Request:writer', 'Request:correlation',
+        'Request:approval-owner', 'Request:approval-manager', 'Request:result', 'Request:saved-snapshot',
+        'Pointer:approval-pointer', 'Pointer:field', 'Pointer:transaction', 'Pointer:root-parent', 'Pointer:saved-pointer') {
+        $fixture = New-ApprovalFixture
+        $fixture.Probe.RejectAt = $failure
+        Assert-CrmError 'CRM013|CRM006' { Invoke-Approval $fixture }
+        Assert-NoInitialApprovalWrite $fixture
+    }
+    $fixture = New-ApprovalFixture
+    $fixture.Probe.CompetingStep = $true
+    Assert-CrmError 'CRM013' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+
+    $fixture = New-ApprovalFixture
+    Invoke-Approval $fixture
+    $id = Set-ApprovalCancel $fixture
+    $fixture.Probe.RejectAt = 'Pointer:field'
+    Assert-CrmError 'CRM013|CRM006' { Invoke-Approval $fixture }
+    Assert-True ($fixture.Probe.Rows[$id].Attributes['vn_result'].Value -eq 100000000)
+    $parent = $fixture.Probe.Rows[$fixture.Opportunity.Id]
+    Assert-True ($parent.RowVersion -eq '44' -and $parent.Attributes['vn_currentapproval'].Id -eq $id)
+}
+
+Test-Case 'PL02 denies direct Approval Request writes and pointer writes even for the Internal Writer' {
+    $fixture = New-ApprovalFixture
+    Invoke-Approval $fixture
+    $requestId = $fixture.Root.OutputParameters['RequestId']
+    $request = [Microsoft.Xrm.Sdk.Entity]::new('vn_approvalrequest', $requestId)
+    $request.Attributes['vn_result'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000005)
+    $parent = [Microsoft.Xrm.Sdk.Entity]::new('vn_opportunity', $fixture.Opportunity.Id)
+    $parent.Attributes['vn_currentapproval'] = $null
+    foreach ($writer in $false, $true) {
+        foreach ($message in 'Create','Update','Delete') {
+            Assert-CrmError 'CRM013' { $fixture.Probe.CheckDirect($message, $request, $writer) }
+        }
+        Assert-CrmError 'CRM006' { $fixture.Probe.CheckDirect('Update', $parent, $writer) }
+    }
+}
+
+Test-Case 'EXT13 rejects wrong SDK types, unwanted parameters and an absent Cancel RequestId' {
+    foreach ($name in 'RequestId', 'Outcome', 'ResponderEntraId', 'Comments', 'ExpectedRowVersion') {
+        $fixture = New-ApprovalFixture
+        $fixture.Root.InputParameters[$name] = [Guid]::NewGuid()
+        Assert-CrmError 'CRM013|CRM021' { Invoke-Approval $fixture }
+        Assert-NoInitialApprovalWrite $fixture
+    }
+    $fixture = New-ApprovalFixture
+    $fixture.Root.InputParameters['Operation'] = 'Cancel'
+    Assert-CrmError 'CRM013.*valid RequestId' { Invoke-Approval $fixture }
+    Assert-NoInitialApprovalWrite $fixture
+}
+
+function Set-LineApprovalCommand($fixture, $parent) {
+    $root = $fixture.Root
+    $root.CorrelationId = [Guid]::NewGuid()
+    $root.MessageName = 'vn_EditOpportunityLine'
+    $step = $fixture.Probe.Rows[$root.OwningExtension.Id]
+    $fixture.Probe.Rows[$step.Attributes['sdkmessageid'].Id].Attributes['name'] = $root.MessageName
+    $fixture.Probe.Rows[$step.Attributes['eventhandler'].Id].Attributes['typename'] = 'vn_crm.s.CustomApi.EditOpportunityLine'
+    $root.InputParameters.Clear()
+    $root.InputParameters['Target'] = $parent.ToEntityReference()
+    $root.InputParameters['ExpectedRowVersion'] = $parent.RowVersion
+}
+
+Test-Case 'EXT12 supersedes the actual Pending Request committed by EXT13 Submit' {
+    $fixture = New-ApprovalFixture
+    Invoke-Approval $fixture
+    $probe = $fixture.Probe
+    $requestId = $fixture.Root.OutputParameters['RequestId']
+    $parent = $probe.Rows[$fixture.Opportunity.Id]
+    Set-LineApprovalCommand $fixture $parent
+    $fixture.Root.InputParameters['Operation'] = 'Add'
+    $fixture.Root.InputParameters['LineId'] = [Guid]::NewGuid()
+    $fixture.Root.InputParameters['ProductId'] = $fixture.Product.Id
+    $fixture.Root.InputParameters['Quantity'] = [decimal]1
+    $fixture.Root.InputParameters['DiscountPercent'] = [decimal]0
+    Invoke-LineCommand $fixture
+    Assert-True (($probe.Writes -join ',') -eq 'Latch,Create,Request,Aggregate')
+    Assert-True ($probe.Rows[$requestId].Attributes['vn_result'].Value -eq 100000003)
+    Assert-True ($null -eq $probe.Rows[$parent.Id].Attributes['vn_currentapproval'])
+    Assert-True ($probe.Rows[$requestId].Attributes['vn_total'].Value -eq [decimal]50000)
+}
+
+Test-Case 'EXT13 RecordDecision never persists a decision based on Worker and responder inputs' {
+    foreach ($failure in 'NonWorker', 'NonApplication', 'WrongResponder', 'Historical', 'Snapshot', 'DisabledManager', 'Unverified') {
+        $fixture = New-ApprovalFixture
+        Invoke-Approval $fixture
+        $id = $fixture.Root.OutputParameters['RequestId']
+        $probe = $fixture.Probe
+        $fixture.Root.CorrelationId = [Guid]::NewGuid()
+        $inputs = $fixture.Root.InputParameters
+        $inputs.Remove('ExpectedRowVersion') | Out-Null
+        $inputs['Operation'] = 'RecordDecision'
+        $inputs['RequestId'] = $id
+        $inputs['Outcome'] = 'Approve'
+        $inputs['ResponderEntraId'] = $fixture.Manager.Attributes['azureactivedirectoryobjectid'].ToString()
+        if ($failure -ne 'NonWorker') { $probe.Configuration['vn_AutomationWorkerId'] = $fixture.Root.UserId }
+        if ($failure -ne 'NonApplication') { $probe.Rows[$fixture.Root.UserId].Attributes['applicationid'] = [Guid]::NewGuid() }
+        switch ($failure) {
+            'WrongResponder' { $inputs['ResponderEntraId'] = [Guid]::NewGuid().ToString() }
+            'Historical' { $inputs['RequestId'] = [Guid]::NewGuid() }
+            'Snapshot' { $probe.Rows[$id].Attributes['vn_maxdiscount'] = [decimal]9 }
+            'DisabledManager' { $fixture.Manager.Attributes['isdisabled'] = $true }
+        }
+        $error = if ($failure -eq 'Unverified') { 'CRM013.*response verification is not available' } else { 'CRM013' }
+        Assert-CrmError $error { Invoke-Approval $fixture }
+        Assert-True ($probe.Writes.Count -eq 0 -and $fixture.Root.OutputParameters.Count -eq 0)
+        Assert-True ($probe.Rows[$id].Attributes['vn_result'].Value -eq 100000000)
+        Assert-True ($probe.Rows[$fixture.Opportunity.Id].RowVersion -eq '44')
+    }
+}
+
 $passed = @($results | Where-Object { $_ }).Count
 $failed = $results.Count - $passed
 Write-Output "Server regression results: $passed passed, $failed failed."

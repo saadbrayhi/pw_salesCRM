@@ -18,6 +18,13 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
     public readonly List<string> Writes = new List<string>();
     public readonly List<string> Traces = new List<string>();
     public bool HasRole = true;
+    public bool SalesAdmin;
+    public Guid ApprovalManager;
+    public bool ManagerRead = true;
+    public bool ManagerRole = true;
+    public bool ParentWrite = true;
+    public bool ParentAppendTo = true;
+    private bool IsApprovalCommand { get { return Root.MessageName == "vn_ManageDealApproval"; } }
     public bool ProductRead = true;
     public bool ProductAppendTo = true;
     public PrivilegeDepth ProductDepth = PrivilegeDepth.Global;
@@ -81,9 +88,12 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
         finally { context = Root; }
     }
 
-    public void CheckDirect(string message, Entity target)
+    public void CheckDirect(string message, Entity target) { CheckDirect(message, target, false); }
+
+    public void CheckDirect(string message, Entity target, bool asWriter)
     {
-        context = Frame(message, target.ToEntityReference(), Caller, Caller, 20);
+        Guid actor = asWriter ? Writer : Caller;
+        context = Frame(message, target.ToEntityReference(), actor, actor, 20);
         context.InputParameters["Target"] = message == "Delete" ? (object)target.ToEntityReference() : target;
         Entity previous;
         if (Rows.TryGetValue(target.Id, out previous)) context.PreEntityImages["PreImage"] = Copy(previous);
@@ -94,10 +104,12 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
     private void Dispatch(string message, Entity target, Guid actor, UpdateRequest conditional)
     {
         bool approval = target.LogicalName == "vn_approvalrequest";
-        if (actor != (approval ? Writer : Caller))
+        bool pointer = IsApprovalCommand && target.LogicalName == "vn_opportunity" && conditional == null;
+        bool internalWrite = approval || pointer;
+        if (actor != (internalWrite ? Writer : Caller))
             throw new InvalidOperationException("SDK write used the wrong service.");
 
-        string phase = conditional != null ? "Latch" : approval ? "Request" :
+        string phase = conditional != null ? "Latch" : approval ? "Request" : pointer ? "Pointer" :
             target.LogicalName == "vn_opportunity" ? "Aggregate" : message;
 
         Entity saved;
@@ -127,7 +139,7 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
             foreach (var field in CreateEchoOverrides) actual[field.Key] = field.Value;
         }
 
-        Guid initiator = approval && ProjectApprovalWriter ? Writer : Caller;
+        Guid initiator = internalWrite && ProjectApprovalWriter ? Writer : Caller;
         var api = Frame(Root.MessageName, (EntityReference)Root.InputParameters["Target"], Caller, initiator, 30);
         api.OwningExtension = message == "Delete" && DeleteApiExtension != null ? DeleteApiExtension : Root.OwningExtension;
         foreach (var argument in Root.InputParameters) api.InputParameters[argument.Key] = argument.Value;
@@ -182,6 +194,9 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
         if (RejectAt == phase + ":snapshot") actual["vn_snapshotsku"] = "WRONG";
         if (RejectAt == phase + ":total") actual["vn_total"] = new Money(999);
         if (RejectAt == phase + ":result") actual["vn_result"] = new OptionSetValue(100000001);
+        if (RejectAt == phase + ":approval-owner") actual["vn_dealowner"] = new EntityReference("systemuser", Guid.NewGuid());
+        if (RejectAt == phase + ":approval-manager") actual["vn_approver"] = new EntityReference("systemuser", Guid.NewGuid());
+        if (RejectAt == phase + ":approval-pointer") actual["vn_currentapproval"] = new EntityReference("vn_approvalrequest", Guid.NewGuid());
         if (RejectAt == phase + ":parent-image") child.PreEntityImages["PreImage"]["vn_opportunity"] =
             new EntityReference("vn_opportunity", Guid.NewGuid());
 
@@ -203,12 +218,14 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
         if (message == "Create")
         {
             Rows.Add(target.Id, actual);
+            if (RejectAt == phase + ":saved-snapshot") Rows[target.Id]["vn_total"] = new Money(1);
             return;
         }
 
         var updated = Copy(saved);
         foreach (var field in actual.Attributes)
-            if (!(DropProgress && phase == "Aggregate" && field.Key == "vn_lastprogresson"))
+            if (!(DropProgress && phase == "Aggregate" && field.Key == "vn_lastprogresson") &&
+                !(RejectAt == phase + ":saved-pointer" && field.Key == "vn_currentapproval"))
                 updated[field.Key] = field.Value;
         if (target.LogicalName == "vn_opportunity")
             updated.RowVersion = (long.Parse(saved.RowVersion, CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture);
@@ -277,7 +294,10 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
             {
                 Guid role = (Guid)expression.Criteria.Conditions[0].Values[0];
                 if (actor != owner.Caller) throw new InvalidOperationException("Roles require the business caller.");
-                if (owner.HasRole && role == owner.Configuration["vn_SalesRepRoleId"])
+                Guid user = (Guid)expression.LinkEntities[0].LinkCriteria.Conditions[0].Values[0];
+                if ((user == owner.Caller && owner.HasRole &&
+                        role == owner.Configuration[owner.SalesAdmin ? "vn_SalesAdministratorRoleId" : "vn_SalesRepRoleId"]) ||
+                    (user == owner.ApprovalManager && owner.ManagerRole && role == owner.Configuration["vn_SalesManagerRoleId"]))
                     result.Entities.Add(new Entity("role", role));
             }
             else if (expression.EntityName == "sdkmessageprocessingstep")
@@ -317,10 +337,17 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
             {
                 var result = new OrganizationResponse();
                 string name = (string)request["DefinitionSchemaName"];
-                result.Results["Value"] = name == "vn_MaxDiscount" ? "30" : owner.Configuration[name].ToString("D");
+                result.Results["Value"] = name == "vn_MaxDiscount" ? "30" :
+                    name == "vn_ApprovalAmount" ? "50000" : name == "vn_ApprovalDiscount" ? "10" : owner.Configuration[name].ToString("D");
                 return result;
             }
             var access = request as RetrievePrincipalAccessRequest;
+            if (access != null && actor == owner.Caller && access.Principal.Id == owner.ApprovalManager)
+            {
+                var result = new RetrievePrincipalAccessResponse();
+                result.Results["AccessRights"] = owner.ManagerRead ? AccessRights.ReadAccess : (AccessRights)0;
+                return result;
+            }
             if (access != null && actor == owner.Caller && access.Principal.Id == actor)
             {
                 if (access.Target.LogicalName == "vn_product")
@@ -329,7 +356,9 @@ public sealed class NativeLineProbe : IServiceProvider, IOrganizationServiceFact
                     throw new FaultException<OrganizationServiceFault>(new OrganizationServiceFault { ErrorCode = -2147219456 });
                 }
                 var result = new RetrievePrincipalAccessResponse();
-                result.Results["AccessRights"] = AccessRights.ReadAccess | AccessRights.WriteAccess | AccessRights.AppendToAccess |
+                result.Results["AccessRights"] = AccessRights.ReadAccess |
+                    (owner.ParentWrite || access.Target.LogicalName != "vn_opportunity" ? AccessRights.WriteAccess : 0) |
+                    (owner.ParentAppendTo || access.Target.LogicalName != "vn_opportunity" ? AccessRights.AppendToAccess : 0) |
                     (owner.DeleteAccessDenied && access.Target.LogicalName == "vn_opportunityline" && owner.Writes.Contains("Latch")
                     ? 0 : AccessRights.DeleteAccess);
                 return result;

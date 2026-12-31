@@ -110,6 +110,7 @@
     <Compile Include="Security\NativeQualificationScope.cs" />
     <Compile Include="Security\NativeTransitionScope.cs" />
     <Compile Include="Security\NativeLineScope.cs" />
+    <Compile Include="Security\NativeApprovalScope.cs" />
     <Compile Include="Security\CallerAuthorization.cs" />
     <Compile Include="Infrastructure\CrmConfiguration.cs" />
     <Compile Include="Infrastructure\EntitySnapshotHelper.cs" />
@@ -122,6 +123,7 @@
     <Compile Include="Infrastructure\OpportunityProcessService.cs" />
     <Compile Include="Custom-Api\TransitionData.cs" />
     <Compile Include="Custom-Api\ApprovalCommandData.cs" />
+    <Compile Include="Custom-Api\ManageDealApproval.cs" />
     <Compile Include="Custom-Api\TransitionOpportunity.cs" />
     <Compile Include="Custom-Api\EditOpportunityLine.cs" />
     <Compile Include="Infrastructure\OpportunityCommand.cs" />

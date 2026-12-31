@@ -1,4 +1,6 @@
 using System;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Xrm.Sdk;
 using vn_crm.s.Common;
 using vn_crm.s.Infrastructure;
@@ -31,135 +33,64 @@ namespace vn_crm.s.CustomApi
             ParameterCollection parameters,
             Guid correlationId)
         {
-            if (!parameters.TryGetValue(
-                    Parameters.Target, out object target) ||
-                !(target is EntityReference opportunity) ||
-                opportunity.LogicalName != Tables.Opportunity ||
-                opportunity.Id == Guid.Empty)
+            if (!parameters.TryGetValue(Parameters.Target, out object target) ||
+                !(target is EntityReference opportunity) || opportunity.LogicalName != Tables.Opportunity || opportunity.Id == Guid.Empty)
+                throw CrmExeption.Create("CRM006", "A valid bound Opportunity is required.", correlationId);
+
+            string operation = ReadString(parameters, Parameters.Operation, correlationId);
+            if (operation != "Submit" && operation != "Cancel" && operation != "RecordDecision")
+                throw CrmExeption.Create("CRM013", "Invalid approval operation.", correlationId);
+
+            var data = new ApprovalCommandData { Opportunity = opportunity, Operation = operation };
+            if (operation != "RecordDecision")
             {
-                throw CrmExeption.Create(
-                    "CRM006",
-                    "A valid bound Opportunity is required.",
-                    correlationId);
-            }
-
-            string operation = ReadString(
-                parameters, Parameters.Operation, correlationId);
-
-            if (operation != "Submit" &&
-                operation != "Cancel" &&
-                operation != "RecordDecision")
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    "Invalid approval operation.",
-                    correlationId);
-            }
-
-            var data = new ApprovalCommandData
-            {
-                Opportunity = opportunity,
-                Operation = operation
-            };
-
-            if (operation == "Submit" || operation == "Cancel")
-            {
-                data.ExpectedRowVersion =
-                    TransactionCoordinator.NormalizeRowVersion(
-                        ReadString(
-                            parameters,
-                            Parameters.ExpectedRowVersion,
-                            correlationId),
-                        correlationId);
-
-                RequireAbsent(parameters,
-                    Parameters.ResponderEntraId, correlationId);
-
-                RequireAbsent(parameters,
-                    Parameters.Outcome, correlationId);
-
-                RequireAbsent(parameters,
-                    Parameters.Comments, correlationId);
-
+                data.ExpectedRowVersion = TransactionCoordinator.NormalizeRowVersion(
+                    ReadString(parameters, Parameters.ExpectedRowVersion, correlationId), correlationId);
+                RequireAbsent(parameters, Parameters.ResponderEntraId, correlationId);
+                RequireAbsent(parameters, Parameters.Outcome, correlationId);
+                RequireAbsent(parameters, Parameters.Comments, correlationId);
                 if (operation == "Submit")
-                {
-                    RequireAbsent(parameters,
-                        Parameters.RequestId, correlationId);
-                }
+                    RequireAbsent(parameters, Parameters.RequestId, correlationId);
                 else
-                {
-                    data.RequestId = RequireGuid(
-                        parameters,
-                        Parameters.RequestId,
-                        correlationId);
-                }
-
+                    data.RequestId = RequireGuid(parameters, Parameters.RequestId, correlationId);
                 return data;
             }
 
-            // RecordDecision requires a fresh server-side RowVersion.
-            RequireAbsent(parameters,
-                Parameters.ExpectedRowVersion, correlationId);
-
-            data.RequestId = RequireGuid(
-                parameters,
-                Parameters.RequestId,
-                correlationId);
-
-            string responder = ReadString(
-                parameters,
-                Parameters.ResponderEntraId,
-                correlationId);
-
-            if (!Guid.TryParse(responder, out Guid responderId) ||
-                responderId == Guid.Empty)
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    "A valid responder identity is required.",
-                    correlationId);
-            }
+            RequireAbsent(parameters, Parameters.ExpectedRowVersion, correlationId);
+            data.RequestId = RequireGuid(parameters, Parameters.RequestId, correlationId);
+            string responder = ReadString(parameters, Parameters.ResponderEntraId, correlationId);
+            if (!Guid.TryParse(responder, out Guid responderId) || responderId == Guid.Empty)
+                throw CrmExeption.Create("CRM013", "A valid responder identity is required.", correlationId);
 
             data.ResponderEntraId = responderId;
+            data.Outcome = ReadString(parameters, Parameters.Outcome, correlationId);
+            if (data.Outcome != "Approve" && data.Outcome != "Reject")
+                throw CrmExeption.Create("CRM013", "Outcome must be Approve or Reject.", correlationId);
 
-            data.Outcome = ReadString(
-                parameters,
-                Parameters.Outcome,
-                correlationId);
+            string comments = ReadString(parameters, Parameters.Comments, correlationId);
+            if (comments?.Length > 2000)
+                throw CrmExeption.Create("CRM013", "Approval comments cannot exceed 2000 characters.", correlationId);
+            if (data.Outcome == "Reject" && string.IsNullOrWhiteSpace(comments))
+                throw CrmExeption.Create("CRM013", "Rejection comments are required.", correlationId);
 
-            if (data.Outcome != "Approve" &&
-                data.Outcome != "Reject")
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    "Outcome must be Approve or Reject.",
-                    correlationId);
-            }
-
-            data.Comments = ReadString(
-                parameters,
-                Parameters.Comments,
-                correlationId);
-
-            if (data.Comments != null &&
-                data.Comments.Length > 2000)
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    "Approval comments cannot exceed 2000 characters.",
-                    correlationId);
-            }
-
-            if (data.Outcome == "Reject" &&
-                string.IsNullOrWhiteSpace(data.Comments))
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    "Rejection comments are required.",
-                    correlationId);
-            }
-
+            data.Comments = comments?.Trim();
             return data;
+        }
+
+        internal Guid GetSubmitRequestId(IPluginExecutionContext root)
+        {
+            if (root.OrganizationId == Guid.Empty || root.CorrelationId == Guid.Empty || root.UserId == Guid.Empty)
+                throw CrmExeption.Create("CRM013", "Approval invocation identity is unavailable.", root.CorrelationId);
+
+            // Bind the expected record to this invocation. The ID is not authorization.
+            string key = $"EXT13:Submit:v1:{root.OrganizationId:N}:{root.CorrelationId:N}:{root.UserId:N}:{Opportunity.Id:N}:{ExpectedRowVersion}";
+            using (SHA256 hash = SHA256.Create())
+            {
+                byte[] digest = hash.ComputeHash(Encoding.UTF8.GetBytes(key));
+                byte[] id = new byte[16];
+                Array.Copy(digest, id, id.Length);
+                return new Guid(id);
+            }
         }
 
         private static string ReadString(

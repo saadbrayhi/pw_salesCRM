@@ -95,6 +95,12 @@ namespace vn_crm.s.Security
 
                 return operation == "Add" || operation == "Remove";
             }
+            if (context.MessageName == CrmConstants.CustomApis.ManageDealApproval)
+            {
+                string operation = context.InputParameters.TryGetValue(CrmConstants.Parameters.Operation, out object value) ? value as string : null;
+
+                return operation == "Submit" || operation == "Cancel";
+            }
 
             return false;
         }
@@ -130,7 +136,8 @@ namespace vn_crm.s.Security
             if (context.MessageName == CrmConstants.CustomApis.TransitionOpportunity)
                 TraceTransitionDispatchContext(plugin.Tracing, "issuing API", context);
             else
-                plugin.Tracing.Trace("EXT12 dispatching conditional Opportunity sequence Update. CorrelationId: {0}", context.CorrelationId);
+                plugin.Tracing.Trace("{0} dispatching conditional Opportunity sequence Update. CorrelationId: {1}",
+                    context.MessageName == CrmConstants.CustomApis.ManageDealApproval ? "EXT13" : "EXT12", context.CorrelationId);
 
             CallerAuthorization.GetInitiatingUserService(plugin).Execute(request);
             context.SharedVariables.Add(LatchedOpportunityKey, target.Id);
@@ -208,6 +215,13 @@ namespace vn_crm.s.Security
 
             if (root.MessageName == CrmConstants.CustomApis.EditOpportunityLine)
                 return plugin != null && IsAuthorizedNativeLineWrite(plugin, root);
+
+            if (root.MessageName == CrmConstants.CustomApis.ManageDealApproval)
+            {
+                if (plugin != null && IsAuthorizedNativeApprovalWrite(plugin, root))
+                    return true;
+                throw CrmExeption.Create("CRM013", "This approval write requires an authorized CRM server command.", context.CorrelationId);
+            }
 
             if (root.MessageName != CrmConstants.CustomApis.QualifyLead)
                 return false;
@@ -289,7 +303,8 @@ namespace vn_crm.s.Security
                     tracing?.Trace("PL02 EXT10 BPF ancestor requires independent native verification. AncestorUserIsInitiator={0}; AncestorUserEmpty={1}; ChildUserIsInitiator={2}; correlation={3}.",
                         root.UserId == root.InitiatingUserId, root.UserId == Guid.Empty,
                         context.UserId == context.InitiatingUserId, context.CorrelationId);
-                else if (!IsNativeTransitionBpfAncestor(context, root) && !IsNativeLineApprovalAncestor(context, root))
+                else if (!IsNativeTransitionBpfAncestor(context, root) && !IsNativeLineApprovalAncestor(context, root) &&
+                         !IsNativeApprovalWriterAncestor(context, root))
                     return DenyProtectedWrite(context, tracing, "root is not a recognized synchronous caller-owned API MainOperation");
             }
 
@@ -483,7 +498,8 @@ namespace vn_crm.s.Security
         {
             return message == CrmConstants.CustomApis.QualifyLead ||
                    message == CrmConstants.CustomApis.TransitionOpportunity ||
-                   message == CrmConstants.CustomApis.EditOpportunityLine;
+                   message == CrmConstants.CustomApis.EditOpportunityLine ||
+                   message == CrmConstants.CustomApis.ManageDealApproval;
         }
 
         private static bool SharesTransactionIdentity(IPluginExecutionContext child, IPluginExecutionContext other)
