@@ -28,18 +28,19 @@ namespace vn_crm.s.Infrastructure
             return RetrieveOpen(plugin, target, plugin.Context.InitiatingUserId, fields);
         }
 
-        internal static Entity RetrieveOpen(PluginContext plugin, EntityReference target, Guid salesCallerId, params string[] fields)
+        internal static Entity RetrieveAuthorized(PluginContext plugin, EntityReference target, Guid salesCallerId, params string[] fields)
         {
             CallerAuthorization.RejectTechnicalSalesCaller(plugin, salesCallerId);
+
             IOrganizationService caller = salesCallerId == plugin.Context.UserId
                 ? plugin.Service
                 : CallerAuthorization.GetSalesCallerService(plugin, salesCallerId);
 
             ColumnSet columns = new ColumnSet(fields);
-            columns.AddColumns(Fields.StateCode, Fields.StatusCode, Fields.OwnerId, Fields.OwningBusinessUnit,
-                Fields.TransactionCurrencyId, Fields.CurrentApproval);
+            columns.AddColumns(Fields.StateCode, Fields.StatusCode, Fields.OwnerId, Fields.OwningBusinessUnit, Fields.TransactionCurrencyId, Fields.CurrentApproval);
 
             Entity opportunity = caller.Retrieve(target.LogicalName, target.Id, columns);
+
             CallerAuthorization.RequireSalesRecordScope(plugin, opportunity,
                 CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesRepRoleId),
                 CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesManagerRoleId),
@@ -47,10 +48,18 @@ namespace vn_crm.s.Infrastructure
 
             CallerAuthorization.RequireTablePrivileges(plugin, salesCallerId, Tables.Opportunity, PrivilegeType.Read, PrivilegeType.Write);
             CallerAuthorization.RequireRecordAccess(plugin, target, AccessRights.ReadAccess | AccessRights.WriteAccess, salesCallerId);
-            OpportunityRules.ValidateOpenState(
-                opportunity.GetAttributeValue<OptionSetValue>(Fields.StateCode)?.Value ?? -1,
-                opportunity.GetAttributeValue<OptionSetValue>(Fields.StatusCode)?.Value ?? -1,
-                plugin.Context.CorrelationId);
+
+            return opportunity;
+        }
+        internal static Entity RetrieveOpen(PluginContext plugin, EntityReference target, Guid salesCallerId, params string[] fields)
+        {
+            Entity opportunity = RetrieveAuthorized(plugin, target, salesCallerId, fields);
+
+            int state = opportunity.GetAttributeValue<OptionSetValue>(Fields.StateCode)?.Value ?? -1;
+            int status = opportunity.GetAttributeValue<OptionSetValue>(Fields.StatusCode)?.Value ?? -1;
+
+            OpportunityRules.ValidateOpenState(state, status, plugin.Context.CorrelationId);
+
             return opportunity;
         }
 

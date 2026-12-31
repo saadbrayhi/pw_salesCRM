@@ -121,11 +121,13 @@
     <Compile Include="Custom-Api\QualifyLead.cs" />
     <Compile Include="Infrastructure\OpportunityProcessService.cs" />
     <Compile Include="Custom-Api\TransitionData.cs" />
+    <Compile Include="Custom-Api\ApprovalCommandData.cs" />
     <Compile Include="Custom-Api\TransitionOpportunity.cs" />
     <Compile Include="Custom-Api\EditOpportunityLine.cs" />
     <Compile Include="Infrastructure\OpportunityCommand.cs" />
     <Compile Include="Infrastructure\OpportunityLineTotals.cs" />
     <Compile Include="Infrastructure\CurrentApproval.cs" />
+    <Compile Include="Infrastructure\ApprovalRequestPreparation.cs" />
     <Compile Include="Security\ProtectedOpportunityWrites.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -210,6 +210,12 @@
             public const string ActiveStageId = "activestageid";
             public const string TraversedPath = "traversedpath";
             public const string ProcessId = "processid";
+
+            // EXT13 - Approval and identity fields
+            public const string ResponseComments = "vn_responsecomments";
+            public const string ParentSystemUserId = "parentsystemuserid";
+            public const string ApplicationId = "applicationid";
+            public const string EntraObjectId = "azureactivedirectoryobjectid";
         }
 
         public static class Messages
@@ -256,6 +262,14 @@
             public const string DiscountPercent = "DiscountPercent";
             public const string Total = "Total";
             public const string WasAlreadyApplied = "WasAlreadyApplied";
+
+            // EXT13 - Manage Deal Approval
+            public const string RequestId = "RequestId";
+            public const string ResponderEntraId = "ResponderEntraId";
+            public const string Outcome = "Outcome";
+            public const string Result = "Result";
+            public const string Accepted = "Accepted";
+            public const string Reason = "Reason";
         }
 
         public static class Pipeline
