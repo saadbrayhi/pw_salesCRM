@@ -53,7 +53,6 @@ namespace vn_crm.s.Security
                 return true;
             }
 
-            // A native state frame can only be transparent if it carries the same exact operation.
             if (update != null && IsLegacyStateOperation(update.MessageName) &&
                 IsSynchronousMainOperation(update) && SharesTransactionIdentity(context, update) &&
                 update.UserId == context.UserId && TryReadQualifiedStateRequest(update, out EntityReference wrappedLead) &&
@@ -249,7 +248,6 @@ namespace vn_crm.s.Security
                          !string.Equals(target.RowVersion, data.ExpectedRowVersion, StringComparison.Ordinal)))
                         return DenyProtectedWrite(context, tracing, "EXT10 Lead completion has an invalid BPF or RowVersion");
 
-                    // The verified exclusive handler only changes Lead state through its conditional Update.
                     if (directLifecycle)
                         return true;
 
@@ -270,7 +268,6 @@ namespace vn_crm.s.Security
             if (!MatchesProtectedPayload(context, tracing, actual, expected, allowSubset: leadCompletion))
                 return false;
 
-            // Apply only server-derived values and only once all authorization checks pass.
             if (canonicalBpfFields != null)
                 foreach (var attribute in canonicalBpfFields.Attributes)
                     target[attribute.Key] = attribute.Value;
@@ -312,7 +309,6 @@ namespace vn_crm.s.Security
                 actual.Attributes.Remove(Fields.StatusCode);
             }
 
-            // The exported integer columns are internal timezone metadata.
             foreach (string field in new[] { Fields.TimeZoneRuleVersionNumber, "utcconversiontimezonecode" })
             {
                 if (!actual.Attributes.TryGetValue(field, out object value))

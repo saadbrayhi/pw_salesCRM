@@ -64,9 +64,16 @@ public sealed class LegacyLeadUpdateProbe : IServiceProvider, IOrganizationServi
         Context = context;
         CurrencyId = currencyId;
         CallerCanWrite = true;
+        HasSalesRole = true;
     }
 
     public RemoteExecutionContext Context { get; private set; }
+    public Entity SavedLead { get; set; }
+    public bool TechnicalCaller { get; set; }
+    public bool HasSalesRole { get; set; }
+    private readonly Guid callerUnit = Guid.NewGuid();
+    private readonly Guid salesAdminRole = Guid.NewGuid();
+
     public Guid CurrencyId { get; private set; }
     public bool CallerCanWrite { get; set; }
     public int WriteChecks { get; private set; }
@@ -88,6 +95,18 @@ public sealed class LegacyLeadUpdateProbe : IServiceProvider, IOrganizationServi
 
     public Entity Retrieve(string name, Guid id, ColumnSet columns)
     {
+        if (SavedLead != null && serviceUser == Context.InitiatingUserId)
+        {
+            if (name == "vn_lead" && id == SavedLead.Id)
+                return SavedLead;
+            if (name == "systemuser" && id == Context.InitiatingUserId)
+            {
+                var caller = new Entity(name, id);
+                caller["isdisabled"] = false;
+                caller["businessunitid"] = new EntityReference("businessunit", callerUnit);
+                return caller;
+            }
+        }
         if (name != "organization" || id != Context.OrganizationId)
             throw new NotSupportedException();
 
@@ -98,6 +117,20 @@ public sealed class LegacyLeadUpdateProbe : IServiceProvider, IOrganizationServi
 
     public OrganizationResponse Execute(OrganizationRequest request)
     {
+        if (request.RequestName == "RetrieveEnvironmentVariableValue" && SavedLead != null)
+        {
+            string name = (string)request["DefinitionSchemaName"];
+            Guid id;
+            switch (name)
+            {
+                case "vn_SalesAdministratorRoleId": id = salesAdminRole; break;
+                case "vn_InternalWriterId": id = TechnicalCaller ? Context.InitiatingUserId : Guid.NewGuid(); break;
+                default: id = Guid.NewGuid(); break;
+            }
+            var configuration = new OrganizationResponse();
+            configuration.Results["Value"] = id.ToString("D");
+            return configuration;
+        }
         var access = request as RetrievePrincipalAccessRequest;
         if (access == null || serviceUser != Context.InitiatingUserId ||
             access.Principal.LogicalName != "systemuser" || access.Principal.Id != Context.InitiatingUserId ||
@@ -110,8 +143,23 @@ public sealed class LegacyLeadUpdateProbe : IServiceProvider, IOrganizationServi
         return response;
     }
 
-    public void Trace(string format, params object[] args) { }
-    public EntityCollection RetrieveMultiple(QueryBase query) { throw new NotSupportedException(); }
+    public readonly System.Collections.Generic.List<string> TraceLines = new System.Collections.Generic.List<string>();
+    public void Trace(string format, params object[] args)
+    {
+        TraceLines.Add(string.Format(format, args));
+    }
+    public EntityCollection RetrieveMultiple(QueryBase query)
+    {
+        var roles = query as QueryExpression;
+        if (SavedLead == null || serviceUser != Context.InitiatingUserId ||
+            roles == null || roles.EntityName != "role")
+            throw new NotSupportedException();
+
+        var result = new EntityCollection();
+        if (HasSalesRole && (Guid)roles.Criteria.Conditions[0].Values[0] == salesAdminRole)
+            result.Entities.Add(new Entity("role", salesAdminRole));
+        return result;
+    }
     public Guid Create(Entity entity) { throw new NotSupportedException(); }
     public void Update(Entity entity) { throw new NotSupportedException(); }
     public void Delete(string name, Guid id) { throw new NotSupportedException(); }
@@ -160,6 +208,343 @@ function Invoke-LeadGuard($probe) {
     $executeLeadGuard.Invoke($leadGuard, @($probe.PSObject.BaseObject))
 }
 
+function New-DisqualificationCallbackProbe {
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $child = $probe.Context
+    $child.UserId = $child.InitiatingUserId
+    $child.Depth = 2
+    $child.MessageName = 'SetStateDynamicEntity'
+    $child.InputParameters.Clear()
+    $child.InputParameters['EntityMoniker'] = [Microsoft.Xrm.Sdk.EntityReference]::new('vn_lead', $child.PrimaryEntityId)
+    $child.InputParameters['State'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(1)
+    $child.InputParameters['Status'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000003)
+    $probe.SavedLead = $child.PreEntityImages['PreImage']
+    $probe.SavedLead.Attributes['vn_disqualificationreason'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000000)
+    $probe.SavedLead.Attributes['vn_disqualificationcomments'] = '  Disqualification evidence  '
+    $probe.SavedLead.Attributes['ownerid'] = [Microsoft.Xrm.Sdk.EntityReference]::new('systemuser', [Guid]::NewGuid())
+    $probe.SavedLead.Attributes['owningbusinessunit'] = [Microsoft.Xrm.Sdk.EntityReference]::new('businessunit', [Guid]::NewGuid())
+    $child.PreEntityImages.Clear()
+
+    $context = $child
+    foreach ($i in 1..2) {
+        $parent = [Microsoft.Xrm.Sdk.RemoteExecutionContext]::new()
+        $parent.Stage = 30
+        $parent.MessageName = 'Update'
+        $parent.PrimaryEntityName = 'vn_lead'
+        $parent.PrimaryEntityId = $child.PrimaryEntityId
+        $parent.IsInTransaction = $true
+        $parent.OrganizationId = $child.OrganizationId
+        $parent.CorrelationId = $child.CorrelationId
+        $parent.UserId = $child.UserId
+        $parent.InitiatingUserId = $child.InitiatingUserId
+        $target = [Microsoft.Xrm.Sdk.Entity]::new('vn_lead', $child.PrimaryEntityId)
+        $target.Attributes['statecode'] = $child.InputParameters['State']
+        $target.Attributes['statuscode'] = $child.InputParameters['Status']
+        $parent.InputParameters['Target'] = $target
+        $context.ParentContext = $parent
+        $context = $parent
+    }
+    return $probe
+}
+
+Test-Case 'PL02 revalidates disqualification in the observed two-Update lifecycle callback' {
+    $probe = New-DisqualificationCallbackProbe
+    Invoke-LeadGuard $probe
+    Assert-True ($probe.WriteChecks -eq 1)
+}
+
+function New-LiveDisqualificationCallbackProbe {
+    $probe = New-DisqualificationCallbackProbe
+    $child = $probe.Context
+    $inner = $child.ParentContext.InputParameters['Target']
+    $outer = $child.ParentContext.ParentContext.InputParameters['Target']
+    $saved = $probe.SavedLead
+    $saved.Attributes['exchangerate'] = [decimal]1
+    $inner.Attributes['exchangerate'] = [decimal]1
+    $inner.Attributes['modifiedby'] = [Microsoft.Xrm.Sdk.EntityReference]::new('systemuser', $child.UserId)
+    $inner.Attributes['modifiedon'] = [DateTime]::UtcNow
+    $inner.Attributes['modifiedonbehalfby'] = $null
+    $inner.Attributes['transactioncurrencyid'] = $saved.Attributes['transactioncurrencyid']
+    $inner.Attributes['vn_budget'] = $null
+    $inner.Attributes['vn_budget_base'] = $null
+    $inner.Attributes['vn_disqualificationcomments'] = $saved.Attributes['vn_disqualificationcomments'].Trim()
+    $inner.Attributes['vn_disqualifiedon'] = [DateTime]::SpecifyKind([DateTime]::UtcNow, [DateTimeKind]::Unspecified)
+    $inner.Attributes['vn_leadid'] = $child.PrimaryEntityId
+    $outer.Attributes['vn_leadid'] = $child.PrimaryEntityId
+    return $probe
+}
+
+Test-Case 'PL02 BR07 accepts the complete live inner Update payload with nullable Budget echoes' {
+    $probe = New-LiveDisqualificationCallbackProbe
+    Invoke-LeadGuard $probe
+    Assert-True ($probe.WriteChecks -eq 1)
+    Assert-True (($probe.TraceLines -join "`n") -match 'accepted verified BR07')
+}
+
+Test-Case 'PL02 BR07 accepts only unchanged typed Budget and Budget Base echoes' {
+    $probe = New-LiveDisqualificationCallbackProbe
+    $inner = $probe.Context.ParentContext.InputParameters['Target']
+    foreach ($name in 'vn_budget', 'vn_budget_base') {
+        $probe.SavedLead.Attributes[$name] = [Microsoft.Xrm.Sdk.Money]::new([decimal]120.25)
+        $inner.Attributes[$name] = [Microsoft.Xrm.Sdk.Money]::new([decimal]120.25)
+    }
+    Invoke-LeadGuard $probe
+    $inner.Attributes['vn_budget_base'] = [Microsoft.Xrm.Sdk.Money]::new([decimal]120.26)
+    Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+}
+
+Test-Case 'PL02 BR07 rejects injected, stale, future and malformed disqualification stamps' {
+    foreach ($stamp in @([DateTime]::UtcNow.AddHours(-1), [DateTime]::UtcNow.AddMinutes(1), '2026-12-29T00:00:00Z', $null)) {
+        $probe = New-LiveDisqualificationCallbackProbe
+        $inner = $probe.Context.ParentContext.InputParameters['Target']
+        $inner.Attributes['vn_disqualifiedon'] = $stamp
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+
+    $probe = New-LiveDisqualificationCallbackProbe
+    $wrapper = $probe.Context.ParentContext
+    $wrapper.ParentContext.InputParameters['Target'].Attributes['vn_disqualifiedon'] = [DateTime]::UtcNow
+    Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $probe.Context.InputParameters['Target'].Attributes['vn_disqualifiedon'] = [DateTime]::UtcNow
+    Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+}
+
+Test-Case 'PL02 BR07 rejects altered inner fields and denies the same payload outside its native ancestry' {
+    foreach ($mutation in @(
+        { $inner.Attributes['vn_disqualificationcomments'] = 'Different saved evidence' }
+        { $inner.Attributes.Remove('vn_disqualifiedon') | Out-Null }
+        { $inner.Attributes['vn_budget'] = [Microsoft.Xrm.Sdk.Money]::new([decimal]1) }
+        { $inner.Attributes['vn_budget_base'] = [decimal]0 }
+        { $inner.Attributes['exchangerate'] = [decimal]2 }
+        { $inner.Attributes['transactioncurrencyid'] = [Microsoft.Xrm.Sdk.EntityReference]::new('transactioncurrency', [Guid]::NewGuid()) }
+        { $inner.Attributes['modifiedby'] = [Microsoft.Xrm.Sdk.EntityReference]::new('systemuser', [Guid]::NewGuid()) }
+        { $inner.Attributes['modifiedonbehalfby'] = $inner.Attributes['modifiedby'] }
+        { $inner.Attributes['modifiedon'] = 'wrong type' }
+        { $inner.Attributes['ownerid'] = $probe.SavedLead.Attributes['ownerid'] }
+        { $inner.Attributes['vn_qualifiedon'] = [DateTime]::UtcNow }
+        { $outer.Attributes['vn_disqualificationcomments'] = $inner.Attributes['vn_disqualificationcomments'] }
+        { $wrapper.InitiatingUserId = [Guid]::NewGuid() }
+        { $wrapper.ParentContext = $null }
+    )) {
+        $probe = New-LiveDisqualificationCallbackProbe
+        $wrapper = $probe.Context.ParentContext
+        $inner = $wrapper.InputParameters['Target']
+        $outer = $wrapper.ParentContext.InputParameters['Target']
+        & $mutation
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+
+Test-Case 'PL02 BR07 diagnostics distinguish missing and invalid ancestor Targets without logging values' {
+    $probe = New-DisqualificationCallbackProbe
+    $wrapper = $probe.Context.ParentContext
+    $root = $wrapper.ParentContext
+    $wrapper.InputParameters.Remove('Target') | Out-Null
+    $root.InputParameters['Target'].Attributes['statuscode'] = 'private-payload-value'
+
+    Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    $trace = $probe.TraceLines -join "`n"
+    Assert-True ($trace -match 'inner Update check.*TargetPresent=False')
+    Assert-True ($trace -match 'outer Update check.*TargetMatches=True.*StatusPresent=True; Status=String; DestinationMatches=False')
+    Assert-True ($trace -notmatch 'private-payload-value' -and $trace -notmatch $probe.Context.PrimaryEntityId.ToString())
+    Assert-True ($trace -notmatch 'reading saved Lead')
+}
+
+Test-Case 'PL02 BR07 diagnostics identify the saved-record validation boundary without logging comments' {
+    $probe = New-DisqualificationCallbackProbe
+    $probe.SavedLead.Attributes['vn_disqualificationreason'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(42)
+    Assert-CrmError 'CRM001' { Invoke-LeadGuard $probe }
+    $trace = $probe.TraceLines -join "`n"
+    Assert-True ($trace -match 'InnerMatches=True; OuterMatches=True; ExtraAncestor=False')
+    Assert-True ($trace -match 'saved Lead check.*LeadMatches=True' -and $trace -match 'CommentsNonblank=True')
+    Assert-True ($trace -match 'validating saved Open state' -and $trace -notmatch 'Disqualification evidence')
+    Assert-True ($trace -notmatch 'accepted verified BR07')
+}
+
+Test-Case 'PL02 disqualification Update stamps UTC and trims comments for supported reasons' {
+    foreach ($reason in 100000000, 100000001, 100000002) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['statecode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(1)
+        $target.Attributes['statuscode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000003)
+        $target.Attributes['vn_disqualificationreason'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new($reason)
+        $target.Attributes['vn_disqualificationcomments'] = '  Disqualification evidence  '
+        $before = [DateTime]::UtcNow
+        Invoke-LeadGuard $probe
+        $stamp = $target.Attributes['vn_disqualifiedon']
+        Assert-True ($stamp.Kind -eq [DateTimeKind]::Utc -and $stamp -ge $before -and $stamp -le [DateTime]::UtcNow)
+        Assert-True ($target.Attributes['vn_disqualificationcomments'] -ceq 'Disqualification evidence')
+    }
+}
+
+Test-Case 'PL02 denies direct Lead legacy state requests even with valid saved disqualification evidence' {
+    foreach ($message in 'SetState', 'SetStateDynamicEntity') {
+        $probe = New-DisqualificationCallbackProbe
+        $probe.Context.MessageName = $message
+        $probe.Context.ParentContext = $null
+        $probe.Context.SharedVariables['tag'] = 'BR07'
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+        Assert-True ($probe.WriteChecks -eq 0)
+    }
+}
+
+Test-Case 'PL02 rejects mismatched disqualification records, parent contexts and payloads' {
+    foreach ($mutation in @(
+        { $child.PrimaryEntityId = [Guid]::NewGuid() }
+        { $wrapper.InputParameters['Target'].Id = [Guid]::NewGuid() }
+        { $root.InputParameters['Target'].Id = [Guid]::NewGuid() }
+        { $wrapper.UserId = [Guid]::NewGuid() }
+        { $root.InitiatingUserId = [Guid]::NewGuid() }
+        { $root.OrganizationId = [Guid]::NewGuid() }
+        { $root.CorrelationId = [Guid]::NewGuid() }
+        { $root.IsInTransaction = $false }
+        { $child.IsInTransaction = $false }
+        { $root.MessageName = 'SetState' }
+        { $root.InputParameters['Target'].Attributes['ownerid'] = $probe.SavedLead.Attributes['ownerid'] }
+        { $wrapper.InputParameters['Target'].Attributes['statuscode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000002) }
+        { $child.InputParameters['State'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(0) }
+    )) {
+        $probe = New-DisqualificationCallbackProbe
+        $child = $probe.Context
+        $wrapper = $child.ParentContext
+        $root = $wrapper.ParentContext
+        & $mutation
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+        Assert-True ($probe.WriteChecks -eq 0)
+    }
+}
+
+Test-Case 'PL02 disqualification callback requires sales scope and effective caller Write rights' {
+    foreach ($condition in 'CallerCanWrite', 'HasSalesRole', 'TechnicalCaller') {
+        $probe = New-DisqualificationCallbackProbe
+        $probe.$condition = $condition -eq 'TechnicalCaller'
+        Assert-CrmError 'CRM006' { Invoke-LeadGuard $probe }
+    }
+}
+
+Test-Case 'PL02 disqualification callback rejects invalid reasons, missing comments and missing Duplicate evidence' {
+    foreach ($mutation in @(
+        { $saved.Attributes['vn_disqualificationreason'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(42) }
+        { $saved.Attributes['vn_disqualificationreason'] = $null }
+        { $saved.Attributes['vn_disqualificationcomments'] = '    ' }
+        { $saved.Attributes['vn_disqualificationreason'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000003) }
+    )) {
+        $probe = New-DisqualificationCallbackProbe
+        $saved = $probe.SavedLead
+        & $mutation
+        Assert-CrmError 'CRM001' { Invoke-LeadGuard $probe }
+    }
+}
+
+Test-Case 'PL02 rejects replayed disqualification callbacks and changes to closed Leads' {
+    $probe = New-DisqualificationCallbackProbe
+    $probe.SavedLead.Attributes['statecode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(1)
+    $probe.SavedLead.Attributes['statuscode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000003)
+    Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+
+    foreach ($field in 'statecode', 'vn_disqualificationcomments') {
+        $probe = New-LegacyLeadUpdateProbe -PreviousState 1 -PreviousStatus 100000003
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes[$field] = if ($field -eq 'statecode') { [Microsoft.Xrm.Sdk.OptionSetValue]::new(0) } else { 'Edited' }
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+
+Test-Case 'CA01 saves Next Step and Next Follow-up on New and Contacted Leads without persisting timezone metadata' {
+    foreach ($status in $newLeadStatus, $contactedLeadStatus) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $status
+        $target = $probe.Context.InputParameters['Target']
+        $date = [DateTime]::UtcNow.Date.AddDays(-1)
+        $target.Attributes['vn_nextstep'] = 'Call the prospect'
+        $target.Attributes['vn_nextfollowupdate'] = $date
+        $target.Attributes['timezoneruleversionnumber'] = [int]0
+        Invoke-LeadGuard $probe
+        Assert-True ($target.Attributes.Count -eq 2 -and !$target.Contains('timezoneruleversionnumber'))
+        Assert-True ($target.Attributes['vn_nextfollowupdate'] -eq $date -and $target.Attributes['vn_nextstep'] -eq 'Call the prospect')
+    }
+}
+Test-Case 'Ordinary Lead saves can set and clear the optional Buying Target Date' {
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $date = [DateTime]::UtcNow.Date.AddDays(3)
+    $target.Attributes['vn_buyingtargetdate'] = $date
+    $target.Attributes['timezoneruleversionnumber'] = [int]::MaxValue
+    Invoke-LeadGuard $probe
+    Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Attributes['vn_buyingtargetdate'] -eq $date)
+
+    # The exported Lead Update pre-image omits Buying Target Date.
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $target.Attributes['vn_buyingtargetdate'] = $null
+    $target.Attributes['timezoneruleversionnumber'] = [int]-1
+    Invoke-LeadGuard $probe
+    Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Contains('vn_buyingtargetdate'))
+    Assert-True ($null -eq $target.Attributes['vn_buyingtargetdate'])
+}
+Test-Case 'Open Lead follow-up remains required with and without a timezone echo' {
+    foreach ($echo in $false, $true) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = $null
+        if ($echo) { $target.Attributes['timezoneruleversionnumber'] = 0 }
+        Assert-CrmError 'CRM001.*follow-up' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Lead date changes reject malformed timezone echoes' {
+    foreach ($echo in $null, '0', [long]0, $false, [decimal]0, -2, [int]::MinValue) {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = $echo
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Ordinary Lead metadata requires a supported date save' {
+    foreach ($field in '', 'vn_nextstep', 'vn_nextfollowupdate', 'vn_buyingtargetdate', 'vn_qualifiedon') {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        if ($field -eq 'vn_qualifiedon') { $target.Attributes[$field] = [DateTime]::UtcNow }
+        elseif ($field) {
+            $target.Attributes[$field] = 'text'
+            if ($field -eq 'vn_buyingtargetdate') { $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date }
+        }
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Lead date echoes cannot authorize ownership changes, protected links or qualification' {
+    foreach ($field in 'ownerid', 'owningbusinessunit', 'vn_opportunity', 'vn_qualifiedon', 'statuscode') {
+        $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        $target.Attributes[$field] = [Microsoft.Xrm.Sdk.EntityReference]::new('systemuser', [Guid]::NewGuid())
+        if ($field -eq 'vn_qualifiedon') { $target.Attributes[$field] = [DateTime]::UtcNow }
+        if ($field -eq 'statuscode') { $target.Attributes[$field] = [Microsoft.Xrm.Sdk.OptionSetValue]::new($qualifiedLeadStatus) }
+        $code = if ($field -in 'ownerid', 'owningbusinessunit') { 'CRM018' } else { 'CRM005' }
+        Assert-CrmError $code { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'Closed and uncorrected legacy Leads reject ordinary date saves with timezone echoes' {
+    foreach ($status in 1, $qualifiedLeadStatus, 100000003) {
+        $state = if ($status -eq 1) { 0 } else { 1 }
+        $probe = New-LegacyLeadUpdateProbe -PreviousState $state -PreviousStatus $status
+        $target = $probe.Context.InputParameters['Target']
+        $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+        $target.Attributes['timezoneruleversionnumber'] = 0
+        Assert-CrmError 'CRM005' { Invoke-LeadGuard $probe }
+    }
+}
+Test-Case 'A date echo does not waive Contacted Next Step validation' {
+    $probe = New-LegacyLeadUpdateProbe -PreviousStatus $newLeadStatus
+    $target = $probe.Context.InputParameters['Target']
+    $target.Attributes['statuscode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new($contactedLeadStatus)
+    $target.Attributes['vn_nextfollowupdate'] = [DateTime]::UtcNow.Date
+    $target.Attributes['timezoneruleversionnumber'] = 0
+    Assert-CrmError 'CRM001.*Next Step' { Invoke-LeadGuard $probe }
+}
 Test-Case 'A legacy Lead accepts a status-only correction using the actual caller' {
     $probe = New-LegacyLeadUpdateProbe
     $target = $probe.Context.InputParameters['Target']
@@ -1801,7 +2186,6 @@ function New-LeadCompletionEchoFixture {
     Invoke-NativeQualificationGuard $fixture $fixture.BpfContext
     $fixture.Probe.Rows[$fixture.Bpf.Id] = $fixture.Bpf
 
-    # The final Update returns to the business caller's pipeline.
     $fixture.Root.InitiatingUserId = $fixture.SalesCallerId
     $fixture.Probe.ExplicitSalesCaller = [Guid]::Empty
     $update = $fixture.Data.GetType().GetMethod('BuildQualifiedLeadUpdate').Invoke($fixture.Data, @(
@@ -2460,6 +2844,77 @@ Test-Case 'Ordinary Opportunity saves accept a verified identity echo and preser
     $target.Attributes['vn_name'] = 'Ordinary rename'
     Invoke-NativeQualificationGuard $fixture $context
     Assert-True (-not $target.Contains('vn_lastprogresson'))
+}
+
+function New-OrdinaryDateUpdate($fixture, $version, $field = 'vn_nextfollowupdate') {
+    $context = New-OrdinaryOpportunityUpdate $fixture
+    $target = $context.InputParameters['Target']
+    $target.Attributes.Remove('vn_nextstep') | Out-Null
+    $target.Attributes[$field] = [datetime]::UtcNow.Date.AddDays(10)
+    $target.Attributes['timezoneruleversionnumber'] = $version
+    return $context
+}
+
+Test-Case 'Ordinary Develop date saves strip native metadata and preserve BR29 progress' {
+    foreach ($field in 'vn_nextfollowupdate', 'vn_expectedclosedate', 'vn_buyingtargetdate') {
+        $fixture = New-TransitionFixture
+        $fixture.Opportunity.Attributes['vn_stage'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(100000001)
+        $fixture.Opportunity.Attributes[$field] = [datetime]::UtcNow.Date.AddDays(4)
+        $context = New-OrdinaryDateUpdate $fixture 0 $field
+        $target = $context.InputParameters['Target']
+        $date = $target.Attributes[$field]
+        Invoke-NativeQualificationGuard $fixture $context
+        Assert-True (!$target.Contains('timezoneruleversionnumber') -and $target.Attributes[$field] -eq $date)
+        Assert-True ($target.Contains('vn_lastprogresson') -eq ($field -ne 'vn_buyingtargetdate'))
+    }
+}
+
+Test-Case 'Unchanged follow-up with native metadata does not refresh progress' {
+    $fixture = New-TransitionFixture
+    foreach ($version in -1, [int]::MaxValue) {
+        $context = New-OrdinaryDateUpdate $fixture $version
+        $target = $context.InputParameters['Target']
+        $fixture.Opportunity.Attributes['vn_nextfollowupdate'] = $target.Attributes['vn_nextfollowupdate']
+        Invoke-NativeQualificationGuard $fixture $context
+        Assert-True (!$target.Contains('timezoneruleversionnumber') -and !$target.Contains('vn_lastprogresson'))
+    }
+}
+
+Test-Case 'Ordinary dates reject invalid timezone versions' {
+    $fixture = New-TransitionFixture
+    foreach ($version in $null, '0', 0L, $false, -2, [int]::MinValue, 2147483648L) {
+        $context = New-OrdinaryDateUpdate $fixture $version
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Timezone echo requires an ordinary typed date' {
+    $fixture = New-TransitionFixture
+    foreach ($field in 'vn_name', 'vn_nextfollowupdate', 'vn_expectedclosedate') {
+        $context = New-OrdinaryDateUpdate $fixture 0
+        $target = $context.InputParameters['Target']
+        $target.Attributes.Remove('vn_nextfollowupdate') | Out-Null
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+        $target.Attributes[$field] = if ($field -eq 'vn_nextfollowupdate') { $null } else { 'text' }
+        Assert-CrmError 'CRM006' { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Date echoes cannot authorize protected fields or reassignment' {
+    $fixture = New-TransitionFixture
+    foreach ($field in 'vn_stage','statecode','statuscode','ownerid','owningbusinessunit','vn_probability','vn_total','vn_lastprogresson','vn_commandsequence') {
+        $context = New-OrdinaryDateUpdate $fixture 0
+        $context.InputParameters['Target'].Attributes[$field] = $fixture.Opportunity.Attributes[$field]
+        $code = if ($field -in 'ownerid','owningbusinessunit') { 'CRM018' } else { 'CRM006' }
+        Assert-CrmError $code { Invoke-NativeQualificationGuard $fixture $context }
+    }
+}
+
+Test-Case 'Closed Opportunity rejects ordinary date with native metadata' {
+    $fixture = New-TransitionFixture
+    $fixture.Opportunity.Attributes['statecode'] = [Microsoft.Xrm.Sdk.OptionSetValue]::new(1)
+    $context = New-OrdinaryDateUpdate $fixture 0
+    Assert-CrmError 'CRM006.*Closed Opportunities' { Invoke-NativeQualificationGuard $fixture $context }
 }
 
 Test-Case 'Ordinary Opportunity saves reject forged, malformed and unexpected identities and protected fields' {

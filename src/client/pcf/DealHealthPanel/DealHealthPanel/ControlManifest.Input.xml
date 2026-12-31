@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <control namespace="VN" constructor="DealHealthPanel" version="0.0.2" display-name-key="DealHealthPanel" description-key="DealHealthPanel description" control-type="virtual" >
+    <external-service-usage enabled="false">
+    </external-service-usage>
+    
+      <property
+          name="lastProgressOn"
+          display-name-key="Last Progress On"
+          description-key="Last recorded business progress"
+          of-type="DateAndTime.DateAndTime"
+          usage="bound"
+          required="true" />
+
+      <property
+          name="expectedCloseDate"
+          display-name-key="Expected Close Date"
+          description-key="Expected opportunity closing date"
+          of-type="DateAndTime.DateOnly"
+          usage="bound"
+          required="true" />
+
+      <property
+          name="nextFollowupDate"
+          display-name-key="Next Follow-up Date"
+          description-key="Next scheduled follow-up date"
+          of-type="DateAndTime.DateOnly"
+          usage="bound"
+          required="true" />
+
+      <property
+          name="stage"
+          display-name-key="Sales Stage"
+          description-key="Current opportunity sales stage"
+          of-type="OptionSet"
+          usage="bound"
+          required="true" />
+
+      <property
+          name="stateCode"
+          display-name-key="Record State"
+          description-key="Active or inactive opportunity state"
+          of-type="OptionSet"
+          usage="bound"
+          required="true" />
+
+      <property
+          name="nextStep"
+          display-name-key="Next Step"
+          description-key="Next planned business action"
+          of-type="SingleLine.Text"
+          usage="bound"
+          required="true" />
+
+    <resources>
+      <code path="index.ts" order="1"/>
+      <platform-library name="React" version="16.14.0" />
+      <platform-library name="Fluent" version="9.46.2" />      
+    </resources>
+  </control>
+</manifest>

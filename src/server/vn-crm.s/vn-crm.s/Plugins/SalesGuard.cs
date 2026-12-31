@@ -71,9 +71,16 @@ namespace vn_crm.s.Plugins
             }
             if (ProtectedOperationScope.IsLegacyStateOperation(context.MessageName))
             {
-                if (context.PrimaryEntityName == CrmConstants.Tables.Lead &&
-                    ProtectedOperationScope.IsAuthorizedQualificationStateCallback(plugin))
-                    return;
+                if (context.PrimaryEntityName == CrmConstants.Tables.Lead)
+                {
+                    if (ProtectedOperationScope.TryMatchLeadDisqualificationCallback(context, plugin.Tracing, out EntityReference lead, out Entity innerTarget))
+                    {
+                        ValidateLeadDisqualificationCallback(plugin, lead, innerTarget);
+                        return;
+                    }
+                    if (ProtectedOperationScope.IsAuthorizedQualificationStateCallback(plugin))
+                        return;
+                }
 
                 if (context.PrimaryEntityName == CrmConstants.Tables.Opportunity &&
                     ProtectedOperationScope.IsAuthorizedTransitionStateCallback(plugin))
@@ -218,8 +225,6 @@ namespace vn_crm.s.Plugins
             int status = target.GetAttributeValue<OptionSetValue>(
                 CrmConstants.Fields.StatusCode)?.Value ?? CrmConstants.LeadStatus.New;
 
-            // BR01 / DM04: never create a Contacted, Qualified, Disqualified
-            // or inactive Lead. Normalize the legacy Active default only.
             if (state != CrmConstants.RecordState.Active ||
                 (status != CrmConstants.LeadStatus.New && !LeadRules.IsLegacyActiveStatus(state, status)))
             {
@@ -239,8 +244,6 @@ namespace vn_crm.s.Plugins
                 RejectProtectedWrite(plugin.Context, "CRM018");
             }
 
-            // An automatically supplied owning business unit must match
-            // the initiating user's BU. Do not allow cross-BU creation.
             if (target.Contains(CrmConstants.Fields.OwningBusinessUnit))
             {
                 Entity caller = CallerAuthorization.RetrieveEnabledCaller(plugin);
@@ -287,6 +290,18 @@ namespace vn_crm.s.Plugins
             if (!legacyActive)
                 LeadRules.ValidateOpenState(previousState, previousStatus, correlationId);
 
+            int nextState = RequireChoice(effectiveRecord, CrmConstants.Fields.StateCode, context);
+            if (target.Contains(CrmConstants.Fields.TimeZoneRuleVersionNumber))
+            {
+                // Explicit null clears a date. BR01 still requires a follow-up on the merged Open Lead.
+                bool hasFollowUp = target.Attributes.TryGetValue(CrmConstants.Fields.NextFollowUpDate, out object followUp);
+                bool hasBuyingTarget = target.Attributes.TryGetValue(CrmConstants.Fields.BuyingTargetDate, out object buying);
+                if (legacyActive || nextState != CrmConstants.RecordState.Active || (!hasFollowUp && !hasBuyingTarget) ||
+                    (followUp != null && !(followUp is DateTime)) || (buying != null && !(buying is DateTime)) ||
+                    !ProtectedOperationScope.TryNormalizeTimeZoneRuleVersionEcho(target))
+                    RejectProtectedWrite(context, "CRM005");
+            }
+
             foreach (string attribute in target.Attributes.Keys)
             {
                 if (attribute == CrmConstants.Fields.LeadId)
@@ -313,10 +328,8 @@ namespace vn_crm.s.Plugins
 
             target.Attributes.Remove(CrmConstants.Fields.LeadId);
             ValidateBaseCurrency(plugin, effectiveRecord);
-            int nextState = RequireChoice(effectiveRecord, CrmConstants.Fields.StateCode, context);
             int nextStatus = RequireChoice(effectiveRecord, CrmConstants.Fields.StatusCode, context);
 
-            // Legacy Active rows require an explicit correction before normal transitions.
             if (legacyActive)
             {
                 LeadRules.ValidateLegacyNewDestination(nextState, nextStatus, correlationId);
@@ -351,15 +364,76 @@ namespace vn_crm.s.Plugins
 
             if (nextState == CrmConstants.RecordState.Inactive && nextStatus == CrmConstants.LeadStatus.Disqualified)
             {
-                ValidateLeadDisqualification(plugin, target, effectiveRecord, previousState, previousStatus);
+                if (target.Id == Guid.Empty || target.Id != previousRecord.Id ||
+                    target.LogicalName != CrmConstants.Tables.Lead || previousRecord.LogicalName != target.LogicalName ||
+                    (context.PrimaryEntityId != Guid.Empty && context.PrimaryEntityId != target.Id))
+                    RejectProtectedWrite(context, "CRM005");
+
+                ValidateLeadDisqualification(plugin, effectiveRecord, previousState, previousStatus);
+                target[CrmConstants.Fields.DisqualificationComments] =
+                    effectiveRecord.GetAttributeValue<string>(CrmConstants.Fields.DisqualificationComments).Trim();
+                target[CrmConstants.Fields.DisqualifiedOn] = DateTime.UtcNow;
                 return;
             }
 
             RejectProtectedWrite(context, "CRM005");
         }
 
-        private static void ValidateLeadDisqualification(PluginContext plugin, Entity target, Entity effectiveRecord,
-            int previousState, int previousStatus)
+        private static void ValidateLeadDisqualificationCallback(PluginContext plugin, EntityReference lead, Entity innerTarget)
+        {
+            IPluginExecutionContext context = plugin.Context;
+            // The native callback neither writes evidence fields nor trusts them from parent Targets.
+            // Re-run BR07 against the saved, still-open record using the actual caller's service.
+            plugin.Tracing.Trace("PL02 BR07 reading saved Lead under the initiating caller. CorrelationId: {0}", context.CorrelationId);
+            Entity saved = CallerAuthorization.GetInitiatingUserService(plugin).Retrieve(lead.LogicalName, lead.Id,
+                new ColumnSet(CrmConstants.Fields.StateCode, CrmConstants.Fields.StatusCode,
+                    CrmConstants.Fields.DisqualificationReason, CrmConstants.Fields.DisqualificationComments,
+                    CrmConstants.Fields.DuplicateOf, CrmConstants.Fields.TransactionCurrencyId,
+                    CrmConstants.Fields.Budget, "vn_budget_base", "exchangerate",
+                    CrmConstants.Fields.OwnerId, CrmConstants.Fields.OwningBusinessUnit));
+            bool savedMatches = saved != null && saved.LogicalName == lead.LogicalName && saved.Id == lead.Id;
+            plugin.Tracing.Trace("PL02 BR07 saved Lead check. Retrieved={0}; LeadMatches={1}. CorrelationId: {2}",
+                saved != null, savedMatches, context.CorrelationId);
+            if (!savedMatches)
+                RejectProtectedWrite(context, "CRM005");
+
+            saved.Attributes.TryGetValue(CrmConstants.Fields.StateCode, out object state);
+            saved.Attributes.TryGetValue(CrmConstants.Fields.StatusCode, out object status);
+            saved.Attributes.TryGetValue(CrmConstants.Fields.DisqualificationReason, out object reason);
+            saved.Attributes.TryGetValue(CrmConstants.Fields.DisqualificationComments, out object comments);
+            saved.Attributes.TryGetValue(CrmConstants.Fields.DuplicateOf, out object duplicate);
+            plugin.Tracing.Trace("PL02 BR07 saved evidence. State={0}; Status={1}; ReasonType={2}; " +
+                "CommentsNonblank={3}; DuplicateType={4}; CurrencyPresent={5}; OwnerPresent={6}; BUPresent={7}. CorrelationId: {8}",
+                ProtectedOperationScope.DescribeLeadLifecycleChoice(state), ProtectedOperationScope.DescribeLeadLifecycleChoice(status),
+                reason?.GetType().Name ?? "null", comments is string text && !string.IsNullOrWhiteSpace(text),
+                duplicate?.GetType().Name ?? "null", saved.Contains(CrmConstants.Fields.TransactionCurrencyId),
+                saved.Contains(CrmConstants.Fields.OwnerId), saved.Contains(CrmConstants.Fields.OwningBusinessUnit),
+                context.CorrelationId);
+
+            plugin.Tracing.Trace("PL02 BR07 checking caller identity. CorrelationId: {0}", context.CorrelationId);
+            CallerAuthorization.RejectTechnicalSalesCaller(plugin, includeExecutionUser: true);
+            plugin.Tracing.Trace("PL02 BR07 checking sales role and ownership scope. CorrelationId: {0}", context.CorrelationId);
+            CallerAuthorization.RequireSalesRecordScope(plugin, saved,
+                CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesRepRoleId),
+                CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesManagerRoleId),
+                CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.SalesAdministratorRoleId));
+            plugin.Tracing.Trace("PL02 BR07 checking effective Lead Write access. CorrelationId: {0}", context.CorrelationId);
+            CallerAuthorization.RequireRecordAccess(plugin, lead, AccessRights.WriteAccess);
+            plugin.Tracing.Trace("PL02 BR07 validating saved currency. CorrelationId: {0}", context.CorrelationId);
+            ValidateBaseCurrency(plugin, saved);
+            plugin.Tracing.Trace("PL02 BR07 validating saved Open state, reason, comments and Duplicate link. CorrelationId: {0}",
+                context.CorrelationId);
+            ValidateLeadDisqualification(plugin, saved, RequireChoice(saved, CrmConstants.Fields.StateCode, context),
+                RequireChoice(saved, CrmConstants.Fields.StatusCode, context), plugin.Tracing);
+            if (!ProtectedOperationScope.MatchesLeadDisqualificationEchoes(context, plugin.Tracing, innerTarget, saved))
+                RejectProtectedWrite(context, "CRM005");
+
+            plugin.Tracing.Trace("PL02 accepted verified BR07 Lead disqualification callback. CorrelationId: {0}",
+                context.CorrelationId);
+        }
+
+        private static void ValidateLeadDisqualification(PluginContext plugin, Entity effectiveRecord,
+            int previousState, int previousStatus, ITracingService callbackTracing = null)
         {
             Guid correlationId = plugin.Context.CorrelationId;
 
@@ -380,6 +454,7 @@ namespace vn_crm.s.Plugins
                 if (duplicateOf.LogicalName != CrmConstants.Tables.Lead)
                     RejectProtectedWrite(plugin.Context, "CRM001");
 
+                callbackTracing?.Trace("PL02 BR07 checking Duplicate reference readability. CorrelationId: {0}", correlationId);
                 plugin.ServiceFactory
                     .CreateOrganizationService(plugin.Context.InitiatingUserId)
                     .Retrieve(
@@ -388,10 +463,6 @@ namespace vn_crm.s.Plugins
                         new ColumnSet(false));
             }
 
-            target[CrmConstants.Fields.DisqualificationComments] =
-                effectiveRecord.GetAttributeValue<string>(CrmConstants.Fields.DisqualificationComments).Trim();
-
-            target[CrmConstants.Fields.DisqualifiedOn] = DateTime.UtcNow;
         }
         private static void ValidateOpportunityUpdate(PluginContext plugin, Entity target)
         {
@@ -408,6 +479,17 @@ namespace vn_crm.s.Plugins
                     "Closed Opportunities cannot be modified.",
                     context.CorrelationId);
             }
+
+            // Dataverse can echo the timezone version during an ordinary date save.
+            if (target.Contains(CrmConstants.Fields.TimeZoneRuleVersionNumber))
+            {
+                bool hasDate = target.Attributes.TryGetValue(CrmConstants.Fields.NextFollowUpDate, out object followUp) && followUp is DateTime ||
+                    target.Attributes.TryGetValue(CrmConstants.Fields.ExpectedCloseDate, out object close) && close is DateTime ||
+                    target.Attributes.TryGetValue(CrmConstants.Fields.BuyingTargetDate, out object buying) && buying is DateTime;
+                if (!hasDate || !ProtectedOperationScope.TryNormalizeTimeZoneRuleVersionEcho(target))
+                    RejectProtectedWrite(context, "CRM006");
+            }
+
             foreach (string attribute in target.Attributes.Keys)
             {
                 if (attribute == CrmConstants.Fields.OpportunityId)

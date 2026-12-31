@@ -186,7 +186,6 @@
             public const string RespondedOn = "vn_respondedon";
             public const string SystemUserId = "systemuserid";
 
-            // Qualification and Opportunity fields
             public const string PrimaryContact = "vn_primarycontact";
             public const string OriginatingLead = "vn_originatinglead";
             public const string Probability = "vn_probability";
@@ -196,7 +195,6 @@
             public const string CurrentApproval = "vn_currentapproval";
             public const string StageEnteredOn = "vn_stageenteredon";
 
-            // Native customer fields
             public const string NativeName = "name";
             public const string NativeFirstName = "firstname";
             public const string NativeLastName = "lastname";
@@ -208,11 +206,16 @@
             public const string PreferredMethod = "vn_preferredmethod";
             public const string DoNotContact = "vn_donotcontact";
 
-            // Business Process Flow fields
             public const string BpfOpportunity = "bpf_vn_opportunityid";
             public const string ActiveStageId = "activestageid";
             public const string TraversedPath = "traversedpath";
             public const string ProcessId = "processid";
+
+            // EXT13 - Approval and identity fields
+            public const string ResponseComments = "vn_responsecomments";
+            public const string ParentSystemUserId = "parentsystemuserid";
+            public const string ApplicationId = "applicationid";
+            public const string EntraObjectId = "azureactivedirectoryobjectid";
         }
 
         public static class Messages
@@ -232,31 +235,26 @@
             public const string Relationship = "Relationship";
             public const string RelatedEntities = "RelatedEntities";
 
-            // EXT10 request parameters
             public const string ExpectedRowVersion = "ExpectedRowVersion";
             public const string OpportunityName = "OpportunityName";
             public const string ExpectedCloseDate = "ExpectedCloseDate";
             public const string ExistingAccountId = "ExistingAccountId";
             public const string ExistingContactId = "ExistingContactId";
-            // EXT10 response properties
             public const string AccountId = "AccountId";
             public const string ContactId = "ContactId";
             public const string OpportunityId = "OpportunityId";
             public const string WasAlreadyQualified = "WasAlreadyQualified";
             public const string CorrelationId = "CorrelationId";
 
-              // EXT11 request parameters
             public const string Command = "Command";
             public const string TargetStage = "TargetStage";
             public const string Comments = "Comments";
             public const string ActualCloseDate = "ActualCloseDate";
             public const string LossReasonParam = "LossReason";
-            // EXT11 response parameters
             public const string Stage = "Stage";
             public const string StatusReason = "StatusReason";
             public const string CommandSequence = "CommandSequence";
 
-            // EXT12 parameters and response properties
             public const string Operation = "Operation";
             public const string LineId = "LineId";
             public const string ProductId = "ProductId";
@@ -264,6 +262,14 @@
             public const string DiscountPercent = "DiscountPercent";
             public const string Total = "Total";
             public const string WasAlreadyApplied = "WasAlreadyApplied";
+
+            // EXT13 - Manage Deal Approval
+            public const string RequestId = "RequestId";
+            public const string ResponderEntraId = "ResponderEntraId";
+            public const string Outcome = "Outcome";
+            public const string Result = "Result";
+            public const string Accepted = "Accepted";
+            public const string Reason = "Reason";
         }
 
         public static class Pipeline

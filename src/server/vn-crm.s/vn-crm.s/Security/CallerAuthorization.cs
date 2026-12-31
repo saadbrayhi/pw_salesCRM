@@ -7,6 +7,8 @@ using vn_crm.s.Common;
 using vn_crm.s.Infrastructure;
 using Microsoft.Xrm.Sdk.Messages;
 using Microsoft.Xrm.Sdk.Metadata;
+using Fields = vn_crm.s.Common.CrmConstants.Fields;
+using Tables = vn_crm.s.Common.CrmConstants.Tables;
 
 namespace vn_crm.s.Security
 {
@@ -102,7 +104,6 @@ namespace vn_crm.s.Security
             RetrievePrincipalAccessResponse response =
                 (RetrievePrincipalAccessResponse)callerService.Execute(request);
 
-            // Every requested access right must be present.
             if ((response.AccessRights & requiredRights) != requiredRights)
             {
                 throw CrmExeption.Create(
@@ -186,13 +187,9 @@ namespace vn_crm.s.Security
                         requiredPrivilege + " on " + tableName + ".", plugin.Context.CorrelationId);
             }
         }
-
         public static bool HasDirectRole(PluginContext plugin, Guid configuredRootRoleId)
         {
-            return HasDirectRole(
-                plugin,
-                plugin.Context.InitiatingUserId,
-                configuredRootRoleId);
+            return HasDirectRole(plugin,plugin.Context.InitiatingUserId,configuredRootRoleId);
         }
 
         public static bool HasDirectRole(PluginContext plugin, Guid userId, Guid configuredRootRoleId,
@@ -228,6 +225,105 @@ namespace vn_crm.s.Security
                 userId);
 
             return callerService.RetrieveMultiple(query).Entities.Count > 0;
+        }
+
+        public static EntityReference ResolveApprovalManager(PluginContext plugin,Entity opportunity)
+        {
+            Guid correlationId = plugin.Context.CorrelationId;
+
+            EntityReference owner =
+                opportunity.GetAttributeValue<EntityReference>(
+                    Fields.OwnerId);
+
+            EntityReference businessUnit =
+                opportunity.GetAttributeValue<EntityReference>(
+                    Fields.OwningBusinessUnit);
+
+            if (owner == null ||
+                owner.LogicalName != Tables.SystemUser ||
+                owner.Id == Guid.Empty ||
+                businessUnit == null)
+            {
+                throw CrmExeption.Create(
+                    "CRM013",
+                    "Invalid Opportunity ownership.",
+                    correlationId);
+            }
+
+            Entity ownerRecord = plugin.Service.Retrieve(
+                Tables.SystemUser,
+                owner.Id,
+                new ColumnSet(
+                    Fields.ParentSystemUserId,
+                    Fields.BusinessUnitId,
+                    Fields.IsDisabled));
+
+            EntityReference manager =
+                ownerRecord.GetAttributeValue<EntityReference>(
+                    Fields.ParentSystemUserId);
+
+            if (ownerRecord.GetAttributeValue<bool?>(
+                    Fields.IsDisabled) != false ||
+                ownerRecord.GetAttributeValue<EntityReference>(
+                    Fields.BusinessUnitId)?.Id != businessUnit.Id ||
+                manager == null ||
+                manager.LogicalName != Tables.SystemUser ||
+                manager.Id == Guid.Empty ||
+                manager.Id == owner.Id)
+            {
+                throw CrmExeption.Create(
+                    "CRM013",
+                    "The deal owner has no eligible Manager.",
+                    correlationId);
+            }
+
+            Entity managerRecord = plugin.Service.Retrieve(
+                Tables.SystemUser,
+                manager.Id,
+                new ColumnSet(
+                    Fields.IsDisabled,
+                    Fields.BusinessUnitId,
+                    Fields.ApplicationId,
+                    Fields.EntraObjectId));
+
+            Guid managerRoleId = CrmConfiguration.ReadRequiredGuid(
+                plugin,
+                CrmConfiguration.SalesManagerRoleId);
+
+            if (managerRecord.GetAttributeValue<bool?>(
+                    Fields.IsDisabled) != false ||
+                managerRecord.GetAttributeValue<EntityReference>(
+                    Fields.BusinessUnitId)?.Id != businessUnit.Id ||
+                managerRecord.GetAttributeValue<Guid>(
+                    Fields.ApplicationId) != Guid.Empty ||
+                managerRecord.GetAttributeValue<Guid>(
+                    Fields.EntraObjectId) == Guid.Empty ||
+                !HasDirectRole(plugin, manager.Id, managerRoleId))
+            {
+                throw CrmExeption.Create(
+                    "CRM013",
+                    "The assigned Manager is not eligible.",
+                    correlationId);
+            }
+
+            var access = (RetrievePrincipalAccessResponse)
+                plugin.Service.Execute(
+                    new RetrievePrincipalAccessRequest
+                    {
+                        Principal = manager,
+                        Target = opportunity.ToEntityReference()
+                    });
+
+            if ((access.AccessRights & AccessRights.ReadAccess) !=
+                AccessRights.ReadAccess)
+            {
+                throw CrmExeption.Create(
+                    "CRM013",
+                    "The assigned Manager cannot access the Opportunity.",
+                    correlationId);
+            }
+
+            return manager;
         }
         public static void RequireSalesRecordScope(
             PluginContext plugin, Entity record,
@@ -279,5 +375,42 @@ namespace vn_crm.s.Security
                 "The record is outside the permitted sales scope.",
                 plugin.Context.CorrelationId);
         }
+        public static void RequireAutomationWorker(PluginContext plugin){
+            Guid correlationId = plugin.Context.CorrelationId;
+
+            Guid workerId = CrmConfiguration.ReadRequiredGuid(
+                plugin,
+                CrmConfiguration.AutomationWorkerId);
+
+            if (plugin.Context.InitiatingUserId != workerId ||
+                plugin.Context.UserId != workerId ||
+                workerId == CrmConfiguration.ReadRequiredGuid(
+                    plugin, CrmConfiguration.InternalWriterId) ||
+                workerId == CrmConfiguration.ReadRequiredGuid(
+                    plugin, CrmConfiguration.IntegrityReaderId))
+            {
+                throw CrmExeption.Create(
+                    "CRM013",
+                    "An authorized Automation Worker is required.",
+                    correlationId);
+            }
+            Entity worker = plugin.Service.Retrieve(
+                    Tables.SystemUser,
+                    workerId,
+                    new ColumnSet(
+                        Fields.IsDisabled,
+                        Fields.ApplicationId));
+
+                if (worker.GetAttributeValue<bool?>(
+                        Fields.IsDisabled) != false ||
+                    worker.GetAttributeValue<Guid>(
+                        Fields.ApplicationId) == Guid.Empty)
+                {
+                    throw CrmExeption.Create(
+                        "CRM013",
+                        "The Automation Worker identity is invalid.",
+                        correlationId);
+                }
+            }
     }
 }

@@ -1,0 +1,77 @@
+.qualify { overflow-wrap: anywhere }
+.qualify .columns {
+  display: grid;
+  grid-template-columns: minmax(16rem, .85fr) minmax(0, 1.5fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+.qualify .heading { flex-wrap: wrap }
+.qualify section { display: grid; gap: 1rem; padding: clamp(1rem, 3vw, 1.6rem); min-width: 0 }
+.qualify section > button { justify-self: start }
+.qualify > [role] { margin-bottom: 1rem }
+.qualify .assessment { border-top: .3rem solid var(--accent) }
+.assessment > p {
+  font-size: .8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .09em;
+  color: var(--accent);
+}
+.qualify dl { grid-template-columns: 1fr; gap: 0 }
+.qualify dl div {
+  display: grid;
+  grid-template-columns: 40% 1fr;
+  gap: .6rem;
+  padding: .65rem 0;
+  border-top: 1px solid var(--line);
+}
+.qualify dd { white-space: pre-wrap }
+.qualify form { display: block; padding: 0; background: transparent }
+.qualify fieldset { display: grid; min-width: 0; border: none; padding: 0; margin: 0; gap: 1.1rem }
+.qualify legend { font-size: 1.1rem; font-weight: 650; padding: 0 0 .75rem }
+.qualify .paths { gap: .4rem }
+.paths label, .confirmation {
+  display: flex;
+  align-items: flex-start;
+  gap: .7rem;
+  padding: .8rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  cursor: pointer;
+}
+.paths label:has(input:checked), .confirmation { background: #edf8f6; border-color: #95cfc8 }
+.qualify input:is([type=checkbox], [type=radio]) {
+  width: 1rem;
+  height: 1rem;
+  flex: none;
+  margin: .22rem 0 0;
+  accent-color: var(--accent);
+}
+.qualify .primary { justify-self: start }
+.qualify .picker { display: grid; gap: .8rem; min-width: 0 }
+.lookup, .selected { display: flex; gap: .8rem; flex-wrap: wrap; align-items: end }
+.lookup label, .selected div { flex: 1 1 12rem; min-width: 0 }
+.selected { align-items: center }
+.picker ul { margin: 0; padding: 0; list-style: none; max-height: 18rem; overflow: auto }
+.picker ul:empty { display: none }
+.picker li button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  padding: .85rem .5rem;
+}
+.picker li button:focus-visible { outline-offset: -3px }
+.picker li button span:last-child { color: var(--accent) }
+.qualify small { display: block; color: var(--muted); font-weight: 400 }
+.qualify .issues { background: #fff5dc; color: #6d4208; padding: 1rem; border-radius: .6rem }
+.issues p { color: inherit; margin-top: .5rem }
+.issues ul { padding-left: 1.4rem; margin-bottom: 0 }
+.qualify .result { border-top: .3rem solid var(--accent) }
+.result dl div { grid-template-columns: 1fr }
+.qualify form [role] { margin-top: 1rem }
+@media (max-width: 800px) {
+  .qualify .columns { grid-template-columns: minmax(0, 1fr) }
+}

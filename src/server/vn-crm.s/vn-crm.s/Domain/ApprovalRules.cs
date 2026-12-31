@@ -6,7 +6,6 @@ namespace vn_crm.s.Domain
 {  
     internal static class ApprovalRules
     {
-        //  mnchouf approval if required
         public static bool RequiresApproval(decimal total,decimal maxDiscount,decimal approvalAmount,decimal approvalDiscount)
         {
             return total >= approvalAmount || maxDiscount > approvalDiscount;

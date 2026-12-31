@@ -159,7 +159,6 @@ namespace vn_crm.s.CustomApi
                 correlationId);
         }
 
-        // Construct record payloads without executing database mutations.
         public static Entity BuildAccount(Entity savedLead, EntityReference owner, EntityReference baseCurrency)
         {
             return new Entity(CrmConstants.Tables.Account)
