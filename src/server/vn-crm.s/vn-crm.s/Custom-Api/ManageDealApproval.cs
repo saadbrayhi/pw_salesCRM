@@ -7,6 +7,7 @@ using vn_crm.s.Security;
 using Fields = vn_crm.s.Common.CrmConstants.Fields;
 using Tables = vn_crm.s.Common.CrmConstants.Tables;
 using Parameters = vn_crm.s.Common.CrmConstants.Parameters;
+using System.ServiceModel;
 
 namespace vn_crm.s.CustomApi
 {
@@ -33,8 +34,13 @@ namespace vn_crm.s.CustomApi
 
                 ExecuteBusinessCommand(plugin, data);
             }
-            catch (Exception error)
+           catch (Exception error)
             {
+                if (error is FaultException<OrganizationServiceFault> sdkFault)
+                {
+                    plugin.Tracing.Trace("EXT13 SDK fault: Code={0}; Message={1}", sdkFault.Detail?.ErrorCode, sdkFault.Detail?.Message);
+                }
+
                 throw CrmExeption.FromApiFailure(error, context.CorrelationId, plugin.Tracing, "The approval operation could not be completed.");
             }
         }
@@ -63,12 +69,15 @@ namespace vn_crm.s.CustomApi
                 : ApprovalRequestPreparation.PrepareCancel(plugin, opportunity, callerId, data.RequestId.Value);
 
             int sequence = TransactionCoordinator.CompareAndBump(plugin, opportunity.Id, data.ExpectedRowVersion);
+            plugin.Tracing.Trace("EXT13 resolving Internal Writer.");
             Guid writerId = CrmConfiguration.ReadRequiredGuid(plugin, CrmConfiguration.InternalWriterId);
             IOrganizationService writer = OpportunityProcessService.GetInternalWriterService(plugin, writerId);
+            plugin.Tracing.Trace("EXT13 Internal Writer resolved.");
             int result = submit ? CrmConstants.ApprovalResult.Pending : CrmConstants.ApprovalResult.Cancelled;
 
             if (submit)
             {
+                plugin.Tracing.Trace("EXT13 creating Approval Request.");
                 if (writer.Create(request) != request.Id)
                     throw CrmExeption.Create("CRM013", "Approval Request creation could not be verified.", correlationId);
             }

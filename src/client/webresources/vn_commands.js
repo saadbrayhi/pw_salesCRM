@@ -100,20 +100,27 @@ VN.Commands = (function () {
     }
   }
 
-  async function snapshot(record) {
+  async function snapshot(record, extraColumns = "") {
     const columns = record.table === LEAD ? "statuscode" : "statuscode,vn_stage";
-    const current = await Xrm.WebApi.online.retrieveRecord(record.table, record.id, "?$select=" + columns);
-    if (typeof current["@odata.etag"] !== "string" || !current["@odata.etag"]) {
-      throw localError("The saved record version could not be read. Refresh before continuing.");
-    }
+    const selected = extraColumns ? columns + "," + extraColumns : columns;
+    const current = await Xrm.WebApi.online.retrieveRecord(record.table, record.id, "?$select=" + selected);
+
+    if (typeof current["@odata.etag"] !== "string" || !current["@odata.etag"])
+      throw localError("The saved record version could not be read.");
+
     for (const column of columns.split(",")) {
       const visible = record.form.getAttribute(column)?.getValue();
-      if (visible != null && visible !== current[column]) {
+
+      if (visible != null && visible !== current[column])
         throw localError("The saved stage or status has changed. Refresh the form before continuing.");
-      }
     }
-    return { rowVersion: current["@odata.etag"], stage: current.vn_stage };
-  }
+
+  return {
+    rowVersion: current["@odata.etag"],
+    stage: current.vn_stage,
+    currentApprovalId: current._vn_currentapproval_value
+  };
+}
 
   async function action(record, operationName, values) {
     requireClean(record.form);
@@ -430,6 +437,47 @@ VN.Commands = (function () {
     });
   }
 
+  function manageApproval(form, operation) {
+  const submit = operation === "Submit";
+  const title = submit ? "Submit Approval" : "Cancel Approval";
+
+  return run(form, OPPORTUNITY, title, async (record) => {
+    const saved = await snapshot(record, "_vn_currentapproval_value");
+
+    const request = {
+      Operation: operation,
+      ExpectedRowVersion: saved.rowVersion
+    };
+
+    if (!submit) {
+      if (!saved.currentApprovalId)
+        throw localError("There is no current Approval Request.");
+
+      request.RequestId = guid(saved.currentApprovalId);
+    }
+
+    const message = submit
+      ? "Submit this Opportunity for Manager approval?"
+      : "Cancel the current Approval Request?";
+
+    if (!await confirm(title, message, operation))
+      return;
+
+    const result = await action(record, "vn_ManageDealApproval", request);
+
+    if (result?.Accepted !== true ||
+        result.Result !== (submit ? 100000000 : 100000005) ||
+        typeof result.RequestId !== "string" ||
+        (!submit && result.RequestId.toLowerCase() !== request.RequestId))
+      throw new Error("The approval outcome could not be confirmed.");
+
+    await refresh(record, result.CorrelationId);
+
+    await alert(title, submit
+      ? "Approval Request submitted successfully."
+      : "Approval Request cancelled successfully.");
+  });
+}
   function unavailable(command, milestone) {
     return alert(command + " unavailable", "This operation requires the server-side API scheduled for " + milestone + ".");
   }
@@ -442,7 +490,7 @@ VN.Commands = (function () {
     lost: (primaryControl) => transition(primaryControl, "Lost"),
     addLine,
     removeLine,
-    submitApproval: () => unavailable("Submit Approval", "M5"),
-    cancelApproval: () => unavailable("Cancel Approval", "M5"),
+    submitApproval: (primaryControl) => manageApproval(primaryControl, "Submit"),
+    cancelApproval: (primaryControl) => manageApproval(primaryControl, "Cancel"),
   };
 })();

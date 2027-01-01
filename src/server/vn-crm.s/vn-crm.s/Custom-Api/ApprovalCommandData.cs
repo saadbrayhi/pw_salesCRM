@@ -132,19 +132,15 @@ namespace vn_crm.s.CustomApi
             return id;
         }
 
-        private static void RequireAbsent(
-            ParameterCollection parameters,
-            string name,
-            Guid correlationId)
+        private static void RequireAbsent(ParameterCollection parameters, string name, Guid correlationId)
         {
-            if (parameters.TryGetValue(name, out object value) &&
-                value != null)
-            {
-                throw CrmExeption.Create(
-                    "CRM013",
-                    name + " is not allowed for this operation.",
-                    correlationId);
-            }
+            if (!parameters.TryGetValue(name, out object value) || value == null)
+                return;
+
+            if (name == Parameters.RequestId && value is Guid id && id == Guid.Empty)
+                return;
+
+            throw CrmExeption.Create("CRM013", name + " is not allowed for this operation.", correlationId);
         }
     }
 }

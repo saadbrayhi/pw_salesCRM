@@ -4127,6 +4127,16 @@ Test-Case 'EXT13 rejects wrong SDK types, unwanted parameters and an absent Canc
     Assert-CrmError 'CRM013.*valid RequestId' { Invoke-Approval $fixture }
     Assert-NoInitialApprovalWrite $fixture
 }
+Test-Case 'EXT13 Submit accepts an empty optional RequestId' {
+    $fixture = New-ApprovalFixture
+    $fixture.Root.InputParameters['RequestId'] = [Guid]::Empty
+
+    Invoke-Approval $fixture
+
+    Assert-True ($fixture.Root.OutputParameters['RequestId'] -ne [Guid]::Empty)
+    Assert-True ($fixture.Root.OutputParameters['Accepted'] -eq $true)
+    Assert-True ($fixture.Root.OutputParameters['Result'] -eq 100000000)
+}
 
 function Set-LineApprovalCommand($fixture, $parent) {
     $root = $fixture.Root
